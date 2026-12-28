@@ -1,0 +1,6 @@
+# Copy to .dev.vars locally; never commit the filled-in file.
+BOT_TOKEN=""
+ADMIN_IDS=""
+WEBHOOK_SECRET=""
+# Needed only by npm run telegram:setup, not by the Worker runtime.
+WORKER_URL=""
