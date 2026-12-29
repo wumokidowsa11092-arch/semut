@@ -1,4 +1,23 @@
-export const kb = rows => ({ inline_keyboard: rows.map(row => row.map(([text, callback_data]) => ({ text, callback_data }))) });
+const ICONS = [
+  [/^menu:anon$/, "💬"], [/^menu:personal$/, "🔗"], [/^menu:leaderboard$/, "🏆"], [/^menu:profile$/, "👤"],
+  [/^menu:quiz$/, "📝"], [/^menu:donate$/, "🤝"], [/^menu:suggest$/, "✉️"], [/^menu:privacy$/, "🔒"], [/^menu:home$/, "🏠"],
+  [/^admin:panel$/, "🛠️"], [/^admin:stats$/, "📊"], [/^admin:security$/, "🛡️"], [/^admin:ban$/, "🚫"], [/^admin:unban$/, "✅"],
+  [/^admin:newquiz:/, "➕"], [/^admin:quizzes$/, "🗂️"], [/^admin:reports$/, "🚩"], [/^admin:backup$/, "💾"],
+  [/^anon:search$/, "🔎"], [/^anon:filters$/, "⚙️"], [/^anon:photo$/, "🖼️"], [/^anon:photo:upload$/, "📤"], [/^anon:photo:clear$/, "🗑️"],
+  [/^anon:next$/, "⏭️"], [/^anon:stop$/, "⏹️"], [/^anon:block$/, "🚫"], [/^anon:report$/, "🚩"],
+  [/^(prompt:cancel|age:decline)$/, "✖️"], [/^age:accept$/, "✅"], [/^reg:region:skip$/, "⏭️"], [/^reg:hobbies:done$/, "✔️"],
+  [/^personal:(sender_)?reply:/, "↩️"], [/^personal:request:/, "💬"], [/^personal:block:/, "🚫"], [/^personal:skip:/, "⏭️"],
+  [/^personal:remove:/, "🗑️"], [/^personal:(sender_|session_)?report:|^report:after:/, "🚩"], [/^personal:end:/, "⏹️"],
+  [/^personal:toggle$/, "🔁"], [/^personal:regen$/, "🔄"], [/^personal:open:/, "📂"],
+  [/^personal:req_accept:/, "✅"], [/^personal:req_decline:/, "✖️"],
+  [/^filter:gender$/, "👥"], [/^filter:age$/, "🎂"], [/^filter:hobby$/, "🎯"], [/^filter:reset$/, "♻️"]
+];
+const LABEL_ICONS = { Back: "⬅️", Previous: "⬅️", Next: "➡️", Inbox: "📥", Admin: "🛠️" };
+const label = (text, data) => {
+  const icon = ICONS.find(([pattern]) => pattern.test(data))?.[1] || LABEL_ICONS[text];
+  return icon ? `${icon} ${text}` : text;
+};
+export const kb = rows => ({ inline_keyboard: rows.map(row => row.map(([text, callback_data]) => ({ text: label(text, callback_data), callback_data }))) });
 export const escapeHtml = value => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 export const clean = (value, max = 60) => String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
 export const CANCEL = kb([[["Cancel", "prompt:cancel"]]]);
