@@ -117,6 +117,10 @@ Privately send an HTTPS POST to Telegram's `setWebhook` endpoint using your bot 
 
 Inspect `getWebhookInfo` privately to confirm the URL and delivery errors. Do not put token-bearing URLs into public screenshots, online request-testing websites, or browser bookmarks. If the old bot left incompatible pending onboarding updates, you may deliberately discard them by setting `drop_pending_updates=true`; that loses those pending updates.
 
+### Easiest: the built-in setup page
+
+After deploying, open `https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/setup`, enter your `WEBHOOK_SECRET`, and press **Hubungkan bot**. The Worker registers the webhook itself, so the bot token never goes into a URL. The page also shows Telegram's last delivery error.
+
 ## 5. Features retained
 
 | Feature | New behavior |

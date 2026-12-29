@@ -35,10 +35,53 @@ async function readBounded(request) {
   return new TextDecoder().decode(all);
 }
 
+function page(lines, status = 200) {
+  const out = lines.map(x => `<p>${escapeHtml(x)}</p>`).join("");
+  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup webhook</title><h1>Setup webhook Telegram</h1>${out}<form method="post" action="/setup"><label>WEBHOOK_SECRET<br><input type="password" name="secret" required autocomplete="off"></label> <button>Hubungkan bot</button></form>`,
+    { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY" } });
+}
+// Registers the webhook from inside the Worker, so the bot token never has to be typed into a URL.
+async function setup(request, env) {
+  if (request.method === "GET") return page(["Masukkan WEBHOOK_SECRET yang tersimpan di Cloudflare."]);
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const raw = await readBounded(request);
+  if (!await sameSecret(new URLSearchParams(raw || "").get("secret"), env.WEBHOOK_SECRET)) return page(["WEBHOOK_SECRET salah."], 401);
+  const api = async (method, body = {}) => {
+    try {
+      const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000)
+      });
+      return await response.json();
+    } catch { return { ok: false, description: "Telegram tidak bisa dihubungi" }; }
+  };
+  const failed = (step, r) => page([`Gagal di ${step}: ${r.description || "tidak diketahui"}`, "Kalau tertulis Unauthorized atau Not Found, BOT_TOKEN salah."], 502);
+  const me = await api("getMe");
+  if (!me.ok) return failed("getMe", me);
+  const set = await api("setWebhook", {
+    url: new URL("/webhook", request.url).href, secret_token: env.WEBHOOK_SECRET,
+    max_connections: 1, allowed_updates: ["message", "callback_query", "poll_answer", "my_chat_member"]
+  });
+  if (!set.ok) return failed("setWebhook", set);
+  await api("setMyCommands", { commands: [
+    { command: "start", description: "Open menu / Mulai" },
+    { command: "search", description: "Find anonymous partner" },
+    { command: "next", description: "Next random partner" },
+    { command: "stop", description: "Stop current chat" },
+    { command: "cancel", description: "Cancel current prompt" },
+    { command: "myid", description: "Show your Telegram numeric ID" },
+    { command: "admin", description: "Admin workspace" }
+  ] });
+  const info = await api("getWebhookInfo");
+  return page([`Berhasil. Bot: @${me.result.username}`, `Webhook: ${info.result?.url || "-"}`,
+    `Pesan tertunda: ${info.result?.pending_update_count ?? "-"}`,
+    `Error terakhir: ${info.result?.last_error_message || "tidak ada"}`, "Sekarang kirim /start ke bot."]);
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if ((path === "/" || path === "/health") && request.method === "GET") return json({ service: "semut", status: configured(env) ? "configured" : "configuration_required" });
+    if (path === "/setup") return configured(env) ? setup(request, env) : json({ error: "configuration_required" }, 503);
     if (path !== "/webhook") return json({ error: "not_found" }, 404);
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     if (!configured(env)) return json({ error: "configuration_required" }, 503);

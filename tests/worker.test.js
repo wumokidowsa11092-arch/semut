@@ -111,3 +111,13 @@ test("poll mapping is stored from Telegram delivery result in real Worker", asyn
   await s.exec("INSERT INTO quizzes(mode,question,options,correct_index,created_by) VALUES('poll','Question','[\"A\",\"B\"]',0,999)");
   await f.post(click(2, 1, "quiz:open:1")); const rows = await s.exec("SELECT * FROM polls"); assert.equal(rows[0].poll_id, "poll-test"); assert.equal(rows[0].user_id, 1);
 });
+
+test("setup page registers the webhook only with the correct secret", async t => {
+  const f = await runtime(t);
+  const submit = secret => f.mf.dispatchFetch("https://test/setup", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ secret }).toString() });
+  const form = await f.mf.dispatchFetch("https://test/setup"); assert.equal(form.status, 200); await form.text();
+  const denied = await submit("wrong"); assert.equal(denied.status, 401); await denied.text(); assert.equal(f.calls.length, 0);
+  const ok = await submit(SECRET); assert.equal(ok.status, 200);
+  const html = await ok.text(); assert.ok(!html.includes(SECRET)); assert.ok(!html.includes(env.BOT_TOKEN));
+  const hook = f.calls.find(x => x.method === "setWebhook"); assert.equal(hook.body.url, "https://test/webhook"); assert.equal(hook.body.secret_token, SECRET);
+});
