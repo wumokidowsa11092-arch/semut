@@ -87,9 +87,18 @@ export class BotModel {
     this.exec("UPDATE sessions SET ended_at=? WHERE id=?", this.now(), s.id);
     this.exec("DELETE FROM active_members WHERE session_id=?", s.id);
     if (s.thread_id) this.exec("UPDATE threads SET status='ended',updated_at=? WHERE id=?", this.now(), s.thread_id);
-    for (const x of [uid, other]) this.clearState(x);
-    this.send(other, h(reason));
+    this.clearState(uid);
+    // The other side must never be able to cancel a report by ending the chat first.
+    const reporting = this.state(other)?.step === "report";
+    if (!reporting) this.clearState(other);
+    this.send(other, h(reason) + (reporting ? "\nYou can still send your screenshot to finish the report." : ""),
+      reporting ? CANCEL : kb([[["Report that chat", `report:after:${s.id}`]], [["Menu", "menu:home"]]]));
     return other;
+  }
+  // A chat stays reportable by its members while active and for one hour after it ends.
+  reportable(uid, sessionId) {
+    const s = this.one("SELECT * FROM sessions WHERE id=?", sessionId);
+    return s && [s.user_a, s.user_b].includes(uid) && (s.ended_at === null || this.now() - s.ended_at <= 3600000) ? s : null;
   }
   search(uid) {
     if (this.session(uid)) { this.send(uid, "End your active chat first.", this.session(uid).kind === "random" ? CHAT : personalControls(this.session(uid).id)); return; }
@@ -264,6 +273,17 @@ export class BotModel {
       const s = this.session(uid);
       if (s?.kind === "random") this.reportPrompt(uid, this.partner(s, uid), "random", data.split(":")[1], { session: s.id }); return;
     }
+    const past = /^report:(after|past_(spam|harassment|inappropriate|other)):([1-9]\d{0,14})$/.exec(data);
+    if (past) {
+      const s = this.reportable(uid, Number(past[3]));
+      if (!s) { this.send(uid, "This chat can no longer be reported."); return; }
+      if (this.session(uid)) { this.send(uid, "End your active chat before reporting an earlier one."); return; }
+      if (past[1] === "after") {
+        const button = (label, reason) => [label, `report:past_${reason}:${s.id}`];
+        this.send(uid, "Choose a reason, then upload an image of the evidence.", kb([[button("Spam", "spam"), button("Harassment", "harassment")], [button("Inappropriate", "inappropriate"), button("Other", "other")], [["Cancel", "prompt:cancel"]]])); return;
+      }
+      this.reportPrompt(uid, this.partner(s, uid), s.kind, past[2], { session: s.id }); return;
+    }
     if (data.startsWith("filter:") || data === "anon:filters") { this.filter(uid, data); return; }
     if (data.startsWith("anon:photo")) {
       if (data === "anon:photo:upload") {
@@ -367,6 +387,8 @@ export class BotModel {
     const t = this.one("SELECT * FROM threads WHERE id=?", id);
     const ownerAction = ["open", "reply", "request", "block", "skip", "remove", "report"].includes(action);
     if (!t || ![t.owner_id, t.sender_id].includes(uid) || (ownerAction ? uid !== t.owner_id : uid !== t.sender_id)) { this.send(uid, "This conversation is not yours."); return; }
+    // Reporting comes before the availability checks: removing, blocking or disabling must not stop it.
+    if (action === "report" || action === "sender_report") { this.reportPrompt(uid, uid === t.owner_id ? t.sender_id : t.owner_id, "personal", "Personal inbox message", { thread: id }); return; }
     if (t.removed) { this.send(uid, "This conversation was removed."); return; }
     if (action === "open") { this.send(uid, `Conversation #${id} with <b>${h(this.user(t.sender_id)?.nickname)}</b> - ${h(t.status)}. Message bodies are not kept here.`, threadControls(id)); return; }
     if (action === "block") { this.block(uid, t.sender_id); this.send(uid, "Sender blocked."); return; }
@@ -381,7 +403,6 @@ export class BotModel {
       if (!this.promptAllowed(uid)) return;
       this.setState(uid, "personal:reply", { thread: id }); this.send(uid, "Send your reply (text or supported media). It will go only to this thread.", CANCEL); return;
     }
-    if (action === "report" || action === "sender_report") { this.reportPrompt(uid, uid === t.owner_id ? t.sender_id : t.owner_id, "personal", "Personal inbox message", { thread: id }); return; }
     if (action === "request") {
       if (!this.rate(`request:${uid}:${t.sender_id}`, 3, 3600)) { this.send(uid, "Too many requests. Try later."); return; }
       if (this.session(uid) || this.session(t.sender_id)) { this.send(uid, "One of you already has an active chat."); return; }
@@ -446,7 +467,9 @@ export class BotModel {
     if (step === "report") {
       const evidence = m.photo?.at(-1)?.file_id || (m.document?.mime_type?.startsWith("image/") ? m.document.file_id : null);
       if (!evidence) { this.send(uid, "Upload a photo or image document as evidence.", CANCEL); return; }
-      if (d.session && this.session(uid)?.id !== d.session || d.thread && !this.usableThread(d.thread, uid)) { this.clearState(uid); this.send(uid, "Report context expired. Open a new report."); return; }
+      const current = this.session(uid);
+      const thread = d.thread && this.one("SELECT * FROM threads WHERE id=?", d.thread);
+      if (d.session && (!this.reportable(uid, d.session) || current && current.id !== d.session) || d.thread && ![thread?.owner_id, thread?.sender_id].includes(uid)) { this.clearState(uid); this.send(uid, "Report context expired. Open a new report."); return; }
       if (!this.rate(`report:${uid}`, 5, 3600)) { this.clearState(uid); this.send(uid, "Report limit reached."); return; }
       const id = this.one("INSERT INTO reports(reporter_id,reported_id,kind,reason,evidence_file_id,evidence_kind,created_at) VALUES(?,?,?,?,?,?,?) RETURNING id", uid, d.target, d.kind, d.reason, evidence, m.photo ? "photo" : "document", this.now()).id;
       if (this.session(uid) && this.partner(this.session(uid), uid) === d.target) this.end(uid, "The chat ended after a report was submitted.");
@@ -537,7 +560,7 @@ export class BotModel {
     const options = JSON.parse(q.options);
     if (match[1] === "open") {
       if (!this.rate(`quizopen:${uid}`, 5, 60)) { this.send(uid, "Quiz limit reached."); return; }
-      if (q.mode === "poll") this.effect("sendPoll", { chat_id: uid, question: q.question, options: options.map(value => ({ text: value })), type: "quiz", is_anonymous: false, correct_option_id: q.correct_index }, { pollQuiz: q.id, pollUser: uid });
+      if (q.mode === "poll") this.effect("sendPoll", { chat_id: uid, question: q.question, options: options.map(value => ({ text: value })), type: "quiz", is_anonymous: false, correct_option_ids: [q.correct_index] }, { pollQuiz: q.id, pollUser: uid });
       else this.send(uid, `${h(q.question)}\n\nAnswers are shared with admins.`, kb(options.map((o, i) => [[clean(o, 40), `quiz:answer:${q.id}:${i}`]])));
       return;
     }

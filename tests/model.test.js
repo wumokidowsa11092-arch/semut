@@ -214,7 +214,7 @@ test("reports require evidence before creating report or ending chat", () => {
 
 test("stale screenshot report cannot report a newly matched partner", () => {
   const f = fixture(); f.pair(); f.click(1, "report:spam"); const old = f.bot.state(1); f.message(1, "/stop");
-  f.bot.setState(1, old.step, old.data); f.message(1, null, { photo: [{ file_id: "evidence" }] }); assert.equal(f.bot.one("SELECT COUNT(*) n FROM reports").n, 0);
+  f.user(3); f.message(3, "/search"); f.message(1, "/search"); f.bot.setState(1, old.step, old.data); f.message(1, null, { photo: [{ file_id: "evidence" }] }); assert.equal(f.bot.one("SELECT COUNT(*) n FROM reports").n, 0);
 });
 
 test("admin commands and forged admin state are checked independently", () => {
@@ -255,4 +255,34 @@ test("language preference and workflow state survive reconstruction", () => {
 test("atomic rollback does not leave partial state, dedupe markers or delivery intents", () => {
   const f = fixture(); assert.throws(() => f.atomic(() => { f.bot.handle({ update_id: 1, message: { message_id: 1, text: "/start", from: { id: 1 }, chat: { id: 1, type: "private" } } }); throw new Error("crash"); }), /crash/);
   assert.equal(f.bot.one("SELECT COUNT(*) n FROM updates").n, 0); assert.equal(f.effects().length, 0); assert.equal(f.bot.state(1), null);
+});
+
+const reports = f => f.bot.one("SELECT COUNT(*) n FROM reports").n;
+const proof = { photo: [{ file_id: "evidence" }] };
+
+test("partner stopping does not cancel a report in progress", () => {
+  const f = fixture(); f.pair(); f.click(1, "report:harassment"); f.message(2, "/stop");
+  f.message(1, null, proof); assert.equal(reports(f), 1); assert.equal(f.bot.one("SELECT reported_id FROM reports").reported_id, 2);
+});
+
+test("an ended chat can still be reported for one hour by its members only", () => {
+  const f = fixture(); const s = f.pair(); f.message(2, "/stop");
+  assert.ok(f.effects().some(x => x.payload.chat_id === 1 && JSON.stringify(x.payload.reply_markup).includes(`report:after:${s.id}`)));
+  f.user(3); f.click(3, `report:past_spam:${s.id}`); assert.equal(f.bot.state(3), null);
+  f.click(1, `report:after:${s.id}`); f.click(1, `report:past_spam:${s.id}`); f.message(1, null, proof); assert.equal(reports(f), 1);
+  f.advance(3600001); f.click(1, `report:past_spam:${s.id}`); assert.equal(f.bot.state(1), null);
+});
+
+test("removing or blocking a thread does not prevent reporting it", () => {
+  const f = fixture(); const t = f.thread(); f.click(1, `personal:remove:${t.id}`);
+  f.click(2, `personal:sender_report:${t.id}`); f.message(2, null, proof); assert.equal(reports(f), 1);
+  f.click(1, `personal:report:${t.id}`); f.message(1, null, proof); assert.equal(reports(f), 2);
+});
+
+test("poll quizzes send correct_option_ids", () => {
+  const f = fixture(); f.user(1);
+  f.bot.exec("INSERT INTO quizzes(mode,question,options,correct_index,created_by) VALUES('poll','Question','[\"A\",\"B\"]',1,999)");
+  f.click(1, "quiz:open:1");
+  const poll = f.effects().find(x => x.method === "sendPoll").payload;
+  assert.deepEqual(poll.correct_option_ids, [1]); assert.ok(!("correct_option_id" in poll));
 });
