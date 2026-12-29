@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { BotModel, parseAdminIds } from "../src/model.js";
+import { toRich, toClassic } from "../src/rich.js";
 
 function fixture() {
   const db = new DatabaseSync(":memory:");
@@ -295,7 +296,7 @@ test("registration can be completed with buttons after the nickname", () => {
   f.click(1, "reg:hobby:music"); f.click(1, "reg:hobby:art"); f.click(1, "reg:hobby:art"); f.click(1, "reg:hobby:gaming"); f.click(1, "reg:hobbies:done");
   const u = f.bot.one("SELECT * FROM users WHERE user_id=1");
   assert.equal(u.age, 27); assert.equal(u.region, ""); assert.deepEqual(JSON.parse(u.hobbies), ["music", "gaming"]);
-  assert.ok(f.effects().some(e => e.method === "editMessageReplyMarkup"));
+  assert.ok(f.effects().some(e => e.method === "editMessageText"));
   assert.ok(buttons(f).every(data => data.length <= 64));
 });
 
@@ -311,4 +312,27 @@ test("admins can pick the correct answer and ban reason with buttons", () => {
   f.click(999, "admin:ban"); f.message(999, "1"); f.click(999, "admin:reason:spam");
   assert.equal(f.bot.one("SELECT reason FROM bans WHERE user_id=1").reason, "Spam");
   f.click(1, "admin:reason:spam"); assert.equal(f.bot.one("SELECT COUNT(*) n FROM bans").n, 1);
+});
+
+test("rich messages place buttons inside sentences and lose none", () => {
+  const f = fixture(); f.message(1, "/start"); f.click(1, "age:accept"); f.message(1, "Semut");
+  f.click(1, "reg:gender:male"); f.click(1, "reg:age:23"); f.click(1, "reg:region:skip"); f.click(1, "reg:hobbies:done");
+  f.message(1, "/search"); f.message(1, "/stop");
+  const sent = f.effects().filter(e => toRich(e.method, e.payload));
+  assert.ok(sent.length > 5);
+  for (const e of sent) {
+    const html = toRich(e.method, e.payload).payload.rich_message.html;
+    assert.ok(!html.includes("\uE000"));
+    for (const b of e.payload.reply_markup?.inline_keyboard.flat() || []) assert.equal(html.split(`data="${b.callback_data}"`).length, 2, b.callback_data);
+    assert.equal(toClassic(e.payload).reply_markup?.after, undefined);
+  }
+  const gender = toRich("sendMessage", sent.find(e => e.payload.text.includes("gender")).payload);
+  assert.equal(gender.method, "sendRichMessage");
+  assert.match(gender.payload.rich_message.html, /<p>Are you <tg-button [^>]*style="link">Male<\/tg-button>, /);
+});
+
+test("user text cannot inject buttons into a rich message", () => {
+  const f = fixture(); f.user(1, { nickname: "<tg-button>" }); f.click(1, "menu:profile");
+  const e = f.effects().find(x => x.payload.text?.includes("Your profile"));
+  assert.ok(toRich(e.method, e.payload).payload.rich_message.html.includes("&lt;tg-button&gt;"));
 });

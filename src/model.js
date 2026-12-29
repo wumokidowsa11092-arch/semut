@@ -1,5 +1,5 @@
 import { SCHEMA } from "./schema.js";
-import { kb, escapeHtml as h, clean, CANCEL, BACK, ANON, CHAT, ADMIN, home, personalControls, threadControls, filterControls } from "./ui.js";
+import { kb, at, escapeHtml as h, clean, CANCEL, BACK, ANON, CHAT, ADMIN, home, personalControls, threadControls, filterControls } from "./ui.js";
 
 export const parseAdminIds = raw => String(raw || "").split(",").map(s => s.trim()).filter(s => /^[1-9]\d*$/.test(s) && Number.isSafeInteger(Number(s))).map(Number);
 export const validId = id => Number.isSafeInteger(id) && id > 0;
@@ -14,6 +14,8 @@ const BAN_REASONS = { spam: "Spam", harassment: "Harassment", inappropriate: "In
 const rowsOf = (items, size) => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
 const capital = x => x[0].toUpperCase() + x.slice(1);
 const CANCEL_ROW = [["Cancel", "prompt:cancel"]];
+const REGION_KEYBOARD = () => kb([[["Skip", "reg:region:skip"]], CANCEL_ROW], { rich: `📍 Please type your city or region, or ${at("reg:region:skip")} this step. Do not enter a street address.\nOr ${at("prompt:cancel")} registration.` });
+const HOBBY_PROMPT = "🎯 Tap your hobbies, then tap Done. You may also type other hobbies, separated by commas.";
 const ageKeyboard = () => kb([...rowsOf(AGE_GROUPS.map(([a, b]) => [`${a}-${b}`, `reg:agegroup:${a}`]), 3), CANCEL_ROW]);
 const hobbyKeyboard = picked => kb([...rowsOf(HOBBIES.map(x => [`${picked.includes(x) ? "✅ " : ""}${capital(x)}`, `reg:hobby:${x}`]), 2),
   [[picked.length ? `Done (${picked.length})` : "Skip", "reg:hobbies:done"]], CANCEL_ROW]);
@@ -76,7 +78,7 @@ export class BotModel {
       this.exec("DELETE FROM queue WHERE user_id=?", uid);
       this.clearState(uid);
       this.exec("UPDATE requests SET status='cancelled' WHERE status='pending' AND (owner_id=? OR sender_id=?)", uid, uid);
-      this.send(uid, "Partner found. Be respectful; do not share personal information.", kind === "random" ? CHAT : personalControls(id));
+      this.send(uid, "🤝 Partner found. Be respectful; do not share personal information.", kind === "random" ? CHAT : personalControls(id));
     }
     if (threadId) this.exec("UPDATE threads SET status='active',updated_at=? WHERE id=?", this.now(), threadId);
     if (kind === "random") {
@@ -100,7 +102,8 @@ export class BotModel {
     const reporting = this.state(other)?.step === "report";
     if (!reporting) this.clearState(other);
     this.send(other, h(reason) + (reporting ? "\nYou can still send your screenshot to finish the report." : ""),
-      reporting ? CANCEL : kb([[["Report that chat", `report:after:${s.id}`]], [["Menu", "menu:home"]]]));
+      reporting ? CANCEL : kb([[["Report that chat", `report:after:${s.id}`]], [["Menu", "menu:home"]]],
+        { after: `You may ${at(`report:after:${s.id}`)} or return to the ${at("menu:home")}.` }));
     return other;
   }
   // A chat stays reportable by its members while active and for one hour after it ends.
@@ -117,15 +120,17 @@ export class BotModel {
       if (this.compatible(uid, candidate.user_id)) { this.beginSession(uid, candidate.user_id, "random"); return; }
     }
     this.exec("INSERT INTO queue VALUES(?,?)", uid, this.now());
-    this.send(uid, "Looking for a partner. Press Stop to cancel. Your search expires after 15 minutes.", CHAT);
+    this.send(uid, "🔎 Looking for a partner. Press Stop to cancel. Your search expires after 15 minutes.", CHAT);
   }
   menu(uid) {
     const u = this.user(uid);
-    this.send(uid, `Hello, <b>${h(u?.nickname || "admin")}</b>. Please choose an option below.`, home(this.admins.has(uid)));
+    this.send(uid, `👋 Hello, <b>${h(u?.nickname || "admin")}</b>. Please choose an option below.`, home(this.admins.has(uid)));
   }
   onboard(uid, token = null) {
     this.setState(uid, "register:consent", { token });
-    this.send(uid, "Welcome to Semut. No email or OTP is required. You must be between 18 and 70 years old to use this service. Your age is self-declared and is not independently verified. Please do not share personal information.", kb([[["I am 18 or older", "age:accept"]], [["Cancel", "age:decline"]]]));
+    this.send(uid, "Welcome to Semut. No email or OTP is required. You must be between 18 and 70 years old to use this service. Your age is self-declared and is not independently verified. Please do not share personal information.", kb([[["I am 18 or older", "age:accept"]], [["Cancel", "age:decline"]]], { rich: `👋 <b>Welcome to Semut</b>
+No email or OTP is required. You must be between 18 and 70 years old to use this service. Your age is self-declared and is not independently verified. Please do not share personal information.
+To continue, confirm ${at("age:accept")}. Otherwise, you may ${at("age:decline")}.` }));
   }
   openLink(uid, token) {
     const owner = this.one("SELECT * FROM users WHERE personal_token=? AND personal_enabled=1", token);
@@ -220,7 +225,7 @@ export class BotModel {
       const name = clean(v, 25);
       if (name.length < 2 || name.length > 24 || /@|https?:\/\//i.test(name)) { this.send(uid, "Please choose a nickname of 2-24 characters, without @ or links. It cannot be changed later.", CANCEL); return; }
       this.setState(uid, "register:gender", { ...d, nickname: name });
-      this.send(uid, "Please select your gender: male, female, or other.", kb([[["Male", "reg:gender:male"], ["Female", "reg:gender:female"], ["Other", "reg:gender:other"]], [["Cancel", "prompt:cancel"]]])); return;
+      this.send(uid, "Please select your gender: male, female, or other.", kb([[["Male", "reg:gender:male"], ["Female", "reg:gender:female"], ["Other", "reg:gender:other"]], [["Cancel", "prompt:cancel"]]], { rich: `Are you ${at("reg:gender:male")}, ${at("reg:gender:female")}, or ${at("reg:gender:other")}?\nOr ${at("prompt:cancel")} registration.` })); return;
     }
     if (state.step === "register:gender") {
       const gender = v.toLowerCase();
@@ -229,11 +234,11 @@ export class BotModel {
     }
     if (state.step === "register:age") {
       if (!/^\d{2}$/.test(v) || Number(v) < 18 || Number(v) > 70) { this.send(uid, "Registration is limited to users aged 18 to 70.", ageKeyboard()); return; }
-      this.setState(uid, "register:region", { ...d, age: Number(v) }); this.send(uid, "Please type your city or region, or tap Skip. Do not enter a street address.", kb([[["Skip", "reg:region:skip"]], CANCEL_ROW])); return;
+      this.setState(uid, "register:region", { ...d, age: Number(v) }); this.send(uid, "Please type your city or region, or tap Skip. Do not enter a street address.", REGION_KEYBOARD()); return;
     }
     if (state.step === "register:region") {
-      if (!v) { this.send(uid, "Please type a region, or tap Skip.", kb([[["Skip", "reg:region:skip"]], CANCEL_ROW])); return; }
-      this.setState(uid, "register:hobbies", { ...d, region: /^(skip|-)$/i.test(v) ? "" : clean(v, 60) }); this.send(uid, "Tap your hobbies, then tap Done. You may also type other hobbies, separated by commas.", hobbyKeyboard([])); return;
+      if (!v) { this.send(uid, "Please type a region, or tap Skip.", REGION_KEYBOARD()); return; }
+      this.setState(uid, "register:hobbies", { ...d, region: /^(skip|-)$/i.test(v) ? "" : clean(v, 60) }); this.send(uid, HOBBY_PROMPT, hobbyKeyboard([])); return;
     }
     if (state.step === "register:hobbies") {
       if (!v) { this.send(uid, "Please tap your hobbies or type them.", hobbyKeyboard(d.picked || [])); return; }
@@ -243,7 +248,7 @@ export class BotModel {
       this.exec("INSERT OR IGNORE INTO users(user_id,nickname,gender,age,region,hobbies,language,created_at,last_active) VALUES(?,?,?,?,?,?,?,?,?)", uid, d.nickname, d.gender, d.age, d.region, JSON.stringify(hobbies), "en", this.now(), this.now());
       this.exec("INSERT OR IGNORE INTO preferences(user_id) VALUES(?)", uid);
       this.clearState(uid); this.event("registration_completed", uid);
-      this.send(uid, "Your registration is complete.");
+      this.send(uid, "✅ Your registration is complete.");
       if (d.token) this.openLink(uid, d.token); else this.menu(uid);
     }
   }
@@ -263,7 +268,7 @@ export class BotModel {
       const picked = before.includes(value) ? before.filter(x => x !== value) : [...before, value];
       this.setState(uid, s.step, { ...s.data, picked });
       // Update the tick marks in place instead of sending a new message for every tap.
-      this.effect("editMessageReplyMarkup", { chat_id: uid, message_id: this.tappedMessage, reply_markup: hobbyKeyboard(picked) });
+      this.effect("editMessageText", { chat_id: uid, message_id: this.tappedMessage, text: HOBBY_PROMPT, parse_mode: "HTML", reply_markup: hobbyKeyboard(picked) });
     } else if (kind === "hobbies" && s?.step === "register:hobbies") this.registration(uid, { text: "skip" }, s);
     else stale();
   }
@@ -285,7 +290,7 @@ export class BotModel {
     if (data.startsWith("reg:")) { this.registrationButton(uid, data); return; }
     if (!this.eligible(uid)) { this.onboard(uid); return; }
     if (data === "menu:home") { this.clearState(uid); this.menu(uid); return; }
-    if (data === "menu:anon") { this.clearState(uid); this.send(uid, "Anonymous chat. For your safety, please do not share personal information.", ANON); return; }
+    if (data === "menu:anon") { this.clearState(uid); this.send(uid, "💬 Anonymous chat. For your safety, please do not share personal information.", ANON); return; }
     if (data === "anon:search") { this.search(uid); return; }
     if (data === "anon:stop") { this.end(uid); this.clearState(uid); this.send(uid, "Your chat or search has been stopped.", ANON); return; }
     if (data === "anon:next") { if (this.session(uid)?.kind === "personal") { this.send(uid, "Please end your personal chat first."); return; } this.end(uid, "Your partner has moved to another conversation."); this.search(uid); return; }
@@ -326,15 +331,15 @@ export class BotModel {
     if (data === "menu:personal" || data.startsWith("personal:")) { this.personal(uid, data); return; }
     if (data === "menu:profile") {
       const u = this.user(uid);
-      this.send(uid, `<b>Your profile</b>\nNickname: ${h(u.nickname)}\nGender: ${h(u.gender)}\nSelf-declared age: ${u.age}\nRegion: ${h(u.region || "-")}\nHobbies: ${h(JSON.parse(u.hobbies).join(", ") || "-")}\n\nYour nickname cannot be changed. No email address is collected.`); return;
+      this.send(uid, `👤 <b>Your profile</b>\nNickname: ${h(u.nickname)}\nGender: ${h(u.gender)}\nSelf-declared age: ${u.age}\nRegion: ${h(u.region || "-")}\nHobbies: ${h(JSON.parse(u.hobbies).join(", ") || "-")}\n\nYour nickname cannot be changed. No email address is collected.`); return;
     }
     if (data === "menu:leaderboard") {
       const rows = this.rows("SELECT nickname,activity_score FROM users WHERE user_id NOT IN (SELECT user_id FROM bans) ORDER BY activity_score DESC,last_active DESC LIMIT 10");
-      this.send(uid, "<b>Activity leaderboard</b>\n\n" + (rows.map((u, i) => `${i + 1}. ${h(u.nickname)} - ${u.activity_score} active days`).join("\n") || "No activity has been recorded yet.")); return;
+      this.send(uid, "🏆 <b>Activity leaderboard</b>\n\n" + (rows.map((u, i) => `${i + 1}. ${h(u.nickname)} - ${u.activity_score} active days`).join("\n") || "No activity has been recorded yet.")); return;
     }
-    if (data === "menu:donate") { this.send(uid, `<b>Support Semut</b>\n\n${h(this.env.DONATE_TEXT || "Contact the administrator.")}`); return; }
+    if (data === "menu:donate") { this.send(uid, `🤝 <b>Support Semut</b>\n\n${h(this.env.DONATE_TEXT || "Contact the administrator.")}`); return; }
     if (data === "menu:privacy") {
-      this.send(uid, "<b>Privacy</b>\nNo email address or OTP is collected. Chat and inbox messages are not stored as transcripts; only delivery references are kept temporarily. Telegram still processes your messages. The operator can access user IDs, profiles, quiz answers, and report evidence. Your nickname is shown through your personal link. Message content and media may identify you, so anonymity cannot be guaranteed. Reports require a screenshot, which is not independently verified. You may use Block, Report, or Stop at any time."); return;
+      this.send(uid, "🔒 <b>Privacy</b>\nNo email address or OTP is collected. Chat and inbox messages are not stored as transcripts; only delivery references are kept temporarily. Telegram still processes your messages. The operator can access user IDs, profiles, quiz answers, and report evidence. Your nickname is shown through your personal link. Message content and media may identify you, so anonymity cannot be guaranteed. Reports require a screenshot, which is not independently verified. You may use Block, Report, or Stop at any time."); return;
     }
     if (data === "menu:suggest") { if (!this.promptAllowed(uid)) return; this.setState(uid, "feedback"); this.send(uid, "Please send your feedback (3-1,500 characters). It will be shared with the administrators along with your numeric ID.", CANCEL); return; }
     if (data === "menu:quiz" || data.startsWith("quiz:")) { this.quiz(uid, data); return; }
@@ -394,7 +399,7 @@ export class BotModel {
       const total = this.one("SELECT COUNT(*) n FROM threads WHERE owner_id=? AND removed=0", uid).n;
       const pages = Math.max(1, Math.ceil(total / 6)), page = Math.min(requested, pages - 1);
       const rows = this.rows("SELECT t.*,u.nickname FROM threads t JOIN users u ON u.user_id=t.sender_id WHERE t.owner_id=? AND t.removed=0 ORDER BY t.updated_at DESC LIMIT 6 OFFSET ?", uid, page * 6);
-      this.send(uid, `<b>Inbox ${page + 1}/${pages}</b>\n\n` + (rows.map(t => `#${t.id}: ${h(t.nickname)} - ${h(t.status)}`).join("\n") || "Your inbox is currently empty."), kb([
+      this.send(uid, `📥 <b>Inbox ${page + 1}/${pages}</b>\n\n` + (rows.map(t => `#${t.id}: ${h(t.nickname)} - ${h(t.status)}`).join("\n") || "Your inbox is currently empty."), kb([
         ...rows.map(t => [[`Open ${clean(t.nickname, 20)} #${t.id}`, `personal:open:${t.id}`]]),
         ...(page > 0 ? [[["Previous", `personal:history:${page - 1}`]]] : []),
         ...(page + 1 < pages ? [[["Next", `personal:history:${page + 1}`]]] : []), [["Menu", "menu:home"]]
@@ -510,18 +515,18 @@ export class BotModel {
   }
   admin(uid, data) {
     if (!this.admins.has(uid)) { this.send(uid, "Access denied. This area is restricted to administrators."); return; }
-    if (data === "admin:panel" || data === "admin:moderation") { this.clearState(uid); this.send(uid, "<b>Admin panel</b>\nPlease choose an option below.", ADMIN); return; }
+    if (data === "admin:panel" || data === "admin:moderation") { this.clearState(uid); this.send(uid, "🛠️ <b>Admin panel</b>\nPlease choose an option below.", ADMIN); return; }
     if (data === "admin:stats") {
       const stats = ["users", "queue", "reports", "quizzes", "bans", "outbox"].map(table => `${table}: ${this.one(`SELECT COUNT(*) n FROM ${table}`).n}`);
-      this.send(uid, `<b>Bot statistics</b>\n${stats.join("\n")}\nActive chats: ${this.one("SELECT COUNT(*) n FROM sessions WHERE ended_at IS NULL").n}`, ADMIN); return;
+      this.send(uid, `📊 <b>Bot statistics</b>\n${stats.join("\n")}\nActive chats: ${this.one("SELECT COUNT(*) n FROM sessions WHERE ended_at IS NULL").n}`, ADMIN); return;
     }
     if (data === "admin:security") {
       const rows = this.rows("SELECT event_type,COUNT(*) n FROM security_events WHERE created_at>? GROUP BY event_type ORDER BY n DESC LIMIT 20", this.now() - 86400000);
-      this.send(uid, "<b>Security events (24h)</b>\n" + (rows.map(x => `${h(x.event_type)}: ${x.n}`).join("\n") || "No events recorded."), ADMIN); return;
+      this.send(uid, "🛡️ <b>Security events (24h)</b>\n" + (rows.map(x => `${h(x.event_type)}: ${x.n}`).join("\n") || "No events recorded."), ADMIN); return;
     }
     if (data === "admin:reports") {
       const rows = this.rows("SELECT * FROM reports ORDER BY id DESC LIMIT 10");
-      this.send(uid, "<b>Recent reports</b>\n" + (rows.map(r => `#${r.id}: ${r.reporter_id} reported ${r.reported_id} (${h(r.reason)})`).join("\n") || "No reports received."), ADMIN);
+      this.send(uid, "🚩 <b>Recent reports</b>\n" + (rows.map(r => `#${r.id}: ${r.reporter_id} reported ${r.reported_id} (${h(r.reason)})`).join("\n") || "No reports received."), ADMIN);
       for (const r of rows.slice(0, 3)) this.effect(r.evidence_kind === "photo" ? "sendPhoto" : "sendDocument", { chat_id: uid, [r.evidence_kind === "photo" ? "photo" : "document"]: r.evidence_file_id, caption: `Evidence for report #${r.id}` });
       return;
     }
@@ -587,7 +592,7 @@ export class BotModel {
     if (this.session(uid)) { this.send(uid, "Please end your active chat before taking a quiz."); return; }
     if (data === "menu:quiz") {
       const qs = this.rows("SELECT * FROM quizzes WHERE active=1 ORDER BY id DESC LIMIT 30");
-      this.send(uid, "<b>Quizzes</b>\nYour answers and numeric ID are shared with the administrators. Continue only if you agree.", kb([...qs.map(q => [[clean(q.question, 40), `quiz:open:${q.id}`]]), [["Menu", "menu:home"]]])); return;
+      this.send(uid, "📝 <b>Quizzes</b>\nYour answers and numeric ID are shared with the administrators. Continue only if you agree.", kb([...qs.map(q => [[clean(q.question, 40), `quiz:open:${q.id}`]]), [["Menu", "menu:home"]]])); return;
     }
     const match = /^quiz:(open|answer):([1-9]\d{0,10})(?::(\d{1,2}))?$/.exec(data);
     if (!match) { this.send(uid, "This quiz button is no longer valid."); return; }

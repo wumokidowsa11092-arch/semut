@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { BotModel, parseAdminIds } from "./model.js";
 import { escapeHtml } from "./ui.js";
+import { toRich, toClassic } from "./rich.js";
 
 const MAX_BODY = 1024 * 1024;
 const json = (body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -149,6 +150,15 @@ export class BotState extends DurableObject {
       };
     } catch { return { ok: false, code: 503, retry: 5 }; }
   }
+  async deliver(method, payload) {
+    const rich = toRich(method, payload);
+    if (!rich) return this.telegram(method, payload);
+    const result = await this.telegram(rich.method, rich.payload);
+    // Only a refusal of the format falls back; rate limits and blocked chats are handled as usual.
+    if (result.ok || ![400, 404].includes(result.code)) return result;
+    this.model.event("rich_fallback");
+    return this.telegram(method, toClassic(payload));
+  }
   async flush(limit) {
     const started = Date.now();
     for (let count = 0; count < limit && Date.now() - started < 15000; count++) {
@@ -172,7 +182,7 @@ export class BotState extends DurableObject {
         if (!this.botUsername) { this.failed(row, meta, { code: 503, retry: 10 }); continue; }
         payload.text = `<b>Your personal link</b>\nhttps://t.me/${escapeHtml(this.botUsername)}?start=p_${meta.personalLink}\n\nLink is ${meta.enabled ? "enabled" : "disabled"}. Share it to receive messages in your inbox under your nickname. A live chat starts only when both sides agree.`;
       }
-      const result = await this.telegram(row.method, payload);
+      const result = await this.deliver(row.method, payload);
       if (!result.ok) { this.failed(row, meta, result); continue; }
       this.ctx.storage.transactionSync(() => {
         this.model.exec("DELETE FROM outbox WHERE id=?", row.id);

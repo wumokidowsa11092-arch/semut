@@ -10,7 +10,7 @@ async function runtime(t, overrides = {}, handler = null) {
   const calls = [];
   const opts = convertV4MiniflareOptions({
     name: "semut", rootPath: root, modulesRoot: root,
-    modules: ["worker", "model", "schema", "ui"].map(name => ({ type: "ESModule", path: `${root}src/${name}.js` })),
+    modules: ["worker", "model", "schema", "ui", "rich"].map(name => ({ type: "ESModule", path: `${root}src/${name}.js` })),
     compatibilityDate: "2026-12-01", cf: false,
     durableObjects: { BOT_STATE: { className: "BotState", useSQLite: true } },
     bindings: { ...env, ...overrides },
@@ -61,7 +61,7 @@ test("real SQLite Durable Object commits onboarding, dedupes and survives evicti
   const f = await runtime(t);
   const update = message(1, 1, "/start");
   const first = await f.post(update); assert.equal(first.status, 200); assert.equal((await first.json()).duplicate, false);
-  assert.ok(f.calls.some(x => x.method === "sendMessage" && /No email or OTP/.test(x.body.text)));
+  assert.ok(f.calls.some(x => x.method === "sendRichMessage" && /No email or OTP/.test(x.body.rich_message.html)));
   const count = f.calls.length; assert.equal((await (await f.post(update)).json()).duplicate, true); assert.equal(f.calls.length, count);
   await f.mf.unsafeEvictDurableObject("semut", "BotState", { name: "semut-v3" });
   const s = await f.storage(); const states = await s.exec("SELECT * FROM states WHERE user_id=1"); assert.equal(states[0].step, "register:consent");
@@ -83,25 +83,25 @@ test("real runtime supports concurrent matching, anonymous copy and stop", async
 test("personal links resolve getMe at runtime; no BOT_USERNAME variable needed", async t => {
   const f = await runtime(t); await f.post(message(1, 999, "/myid")); const s = await f.storage(); await seed(s, 1);
   assert.equal((await f.post(click(2, 1, "menu:personal"))).status, 200);
-  assert.ok(f.calls.some(x => x.method === "getMe")); assert.ok(f.calls.some(x => x.body.text?.includes("https://t.me/semut_test_bot?start=p_")));
+  assert.ok(f.calls.some(x => x.method === "getMe")); assert.ok(f.calls.some(x => x.body.rich_message?.html.includes("https://t.me/semut_test_bot?start=p_")));
 });
 
 test("Telegram transient failure persists delivery intent and retry metadata", async t => {
-  const f = await runtime(t, {}, method => method === "sendMessage" ? RuntimeResponse.json({ ok: false, error_code: 429, parameters: { retry_after: 60 } }, { status: 429 }) : null);
+  const f = await runtime(t, {}, method => method === "sendRichMessage" ? RuntimeResponse.json({ ok: false, error_code: 429, parameters: { retry_after: 60 } }, { status: 429 }) : null);
   const response = await f.post(message(1, 1, "/myid")); assert.equal(response.status, 200);
   const s = await f.storage(), rows = await s.exec("SELECT * FROM outbox"); assert.equal(rows.length, 1); assert.equal(rows[0].attempts, 1); assert.ok(rows[0].due_at > Date.now());
   const count = f.calls.length; await f.post(message(1, 1, "/myid")); assert.equal(f.calls.length, count);
 });
 
 test("a failed recipient does not block another recipient's notifications", async t => {
-  const f = await runtime(t, {}, (method, body) => method === "sendMessage" && body.chat_id === 1 ? RuntimeResponse.json({ ok: false, error_code: 429, parameters: { retry_after: 60 } }, { status: 429 }) : null);
+  const f = await runtime(t, {}, (method, body) => method === "sendRichMessage" && body.chat_id === 1 ? RuntimeResponse.json({ ok: false, error_code: 429, parameters: { retry_after: 60 } }, { status: 429 }) : null);
   await f.post(message(1, 1, "/myid")); await f.post(message(2, 2, "/myid"));
-  assert.ok(f.calls.some(x => x.method === "sendMessage" && x.body.chat_id === 2));
+  assert.ok(f.calls.some(x => x.method === "sendRichMessage" && x.body.chat_id === 2));
   const s = await f.storage(); assert.equal((await s.exec("SELECT COUNT(*) n FROM outbox"))[0].n, 1);
 });
 
 test("permanent Telegram errors are dropped and recorded without token leakage", async t => {
-  const f = await runtime(t, {}, method => method === "sendMessage" ? RuntimeResponse.json({ ok: false, error_code: 403 }, { status: 403 }) : null);
+  const f = await runtime(t, {}, method => method === "sendRichMessage" ? RuntimeResponse.json({ ok: false, error_code: 403 }, { status: 403 }) : null);
   await f.post(message(1, 1, "/myid")); const s = await f.storage(); assert.equal((await s.exec("SELECT COUNT(*) n FROM outbox"))[0].n, 0);
   assert.equal((await s.exec("SELECT event_type FROM security_events"))[0].event_type, "delivery_failed");
 });
@@ -120,4 +120,13 @@ test("setup page registers the webhook only with the correct secret", async t =>
   const ok = await submit(SECRET); assert.equal(ok.status, 200);
   const html = await ok.text(); assert.ok(!html.includes(SECRET)); assert.ok(!html.includes(env.BOT_TOKEN));
   const hook = f.calls.find(x => x.method === "setWebhook"); assert.equal(hook.body.url, "https://test/webhook"); assert.equal(hook.body.secret_token, SECRET);
+});
+
+test("a refused rich message falls back to the classic keyboard", async t => {
+  const f = await runtime(t, {}, method => method === "sendRichMessage" ? RuntimeResponse.json({ ok: false, error_code: 400 }, { status: 400 }) : null);
+  await f.post(message(1, 1, "/start"));
+  const classic = f.calls.find(x => x.method === "sendMessage");
+  assert.ok(classic.body.reply_markup.inline_keyboard.length); assert.equal(classic.body.reply_markup.rich, undefined);
+  const s = await f.storage(); assert.equal((await s.exec("SELECT COUNT(*) n FROM outbox"))[0].n, 0);
+  assert.equal((await s.exec("SELECT event_type FROM security_events"))[0].event_type, "rich_fallback");
 });
