@@ -5,7 +5,7 @@ import { Miniflare, convertV4MiniflareOptions, Response as RuntimeResponse } fro
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const SECRET = "test_webhook_secret_1234567890";
-const env = { BOT_TOKEN: "123456:fake_token_for_tests_1234567890", ADMIN_IDS: "999", WEBHOOK_SECRET: SECRET, DEFAULT_LANGUAGE: "en" };
+const env = { BOT_TOKEN: "123456:fake_token_for_tests_1234567890", ADMIN_IDS: "999", WEBHOOK_SECRET: SECRET };
 async function runtime(t, overrides = {}, handler = null) {
   const calls = [];
   const opts = convertV4MiniflareOptions({

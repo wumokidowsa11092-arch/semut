@@ -9,7 +9,6 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotState"] }],
   "vars": {
-    "DEFAULT_LANGUAGE": "id",
     "DONATE_TEXT": "Contact the bot administrator to support Semut."
   },
   "observability": { "enabled": false }

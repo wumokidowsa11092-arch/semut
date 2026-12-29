@@ -23,7 +23,7 @@ async function api(method, body = {}) {
 const me = await api("getMe");
 console.log(`Configuring @${me.username}`);
 await api("setMyCommands", { commands: [
-  { command: "start", description: "Open menu / Mulai" },
+  { command: "start", description: "Open the menu" },
   { command: "search", description: "Find anonymous partner" },
   { command: "next", description: "Next random partner" },
   { command: "stop", description: "Stop current chat" },

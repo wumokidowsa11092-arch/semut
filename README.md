@@ -15,7 +15,6 @@ Set these in your Worker under **Settings → Variables and Secrets**, choosing 
 | `BOT_TOKEN` | Yes | Telegram bot token from [@BotFather](https://t.me/BotFather). Use `/newbot`, or revoke/regenerate the old token if it was shared. |
 | `ADMIN_IDS` | Yes | Your Telegram **numeric user ID**. For several admins, comma-separated IDs, e.g. `123456789,987654321`. No `@username`, spaces within numbers, brackets, or group IDs. |
 | `WEBHOOK_SECRET` | Yes | A new random 16–256-character string containing only letters, digits, `_` and `-`. It authenticates Telegram webhook requests; it is **not user-facing OTP**. |
-| `DEFAULT_LANGUAGE` | Optional | `id` by default; also `en` or `hi`. Edit `wrangler.jsonc` to change the default. |
 | `DONATE_TEXT` | Optional | Text shown on the donation page. Edit `wrangler.jsonc`. |
 
 **You do not need Telegram `API_ID` or `API_HASH`.** Those belong to Telegram client/MTProto applications, not this Bot API bot. `BOT_USERNAME` is not required either; the bot gets its own username using `getMe`.
@@ -119,7 +118,7 @@ Inspect `getWebhookInfo` privately to confirm the URL and delivery errors. Do no
 
 ### Easiest: the built-in setup page
 
-After deploying, open `https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/setup`, enter your `WEBHOOK_SECRET`, and press **Hubungkan bot**. The Worker registers the webhook itself, so the bot token never goes into a URL. The page also shows Telegram's last delivery error.
+After deploying, open `https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/setup`, enter your `WEBHOOK_SECRET`, and press **Connect bot**. The Worker registers the webhook itself, so the bot token never goes into a URL. The page also shows Telegram's last delivery error.
 
 ## 5. Features retained
 
@@ -130,7 +129,7 @@ After deploying, open `https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/setup`, en
 | Personal chatting | Owner sends an invitation; recipient must accept within 5 minutes. One active chat per user, across both random and personal chats. |
 | Link settings | Enable/disable the link and up to two regenerations after initial creation. Disabling stops owned personal sessions and pending requests. |
 | Optional photo | Off by default; upload a Telegram photo to share only with future random partners; disable sharing at any time. Delivered photos are not recalled. |
-| Profile and menus | Fixed nickname, self-declared age, language preference; Indonesian/English/Hindi main menus. Secondary workflows remain English-first. |
+| Profile and menus | Fixed nickname, self-declared age, all bot text is in English. |
 | Leaderboard and donate | Activity counted as distinct active UTC days; configurable donation text. |
 | Feedback | Copied by Telegram message reference to configured admins. |
 | Quizzes | Admin creation/toggling of button and native poll quizzes; answers shared with admins with a privacy notice. |

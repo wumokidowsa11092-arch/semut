@@ -37,24 +37,24 @@ async function readBounded(request) {
 
 function page(lines, status = 200) {
   const out = lines.map(x => `<p>${escapeHtml(x)}</p>`).join("");
-  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup webhook</title><h1>Setup webhook Telegram</h1>${out}<form method="post" action="/setup"><label>WEBHOOK_SECRET<br><input type="password" name="secret" required autocomplete="off"></label> <button>Hubungkan bot</button></form>`,
+  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Webhook setup</title><h1>Telegram webhook setup</h1>${out}<form method="post" action="/setup"><label>WEBHOOK_SECRET<br><input type="password" name="secret" required autocomplete="off"></label> <button>Connect bot</button></form>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY" } });
 }
 // Registers the webhook from inside the Worker, so the bot token never has to be typed into a URL.
 async function setup(request, env) {
-  if (request.method === "GET") return page(["Masukkan WEBHOOK_SECRET yang tersimpan di Cloudflare."]);
+  if (request.method === "GET") return page(["Enter the WEBHOOK_SECRET saved in Cloudflare."]);
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const raw = await readBounded(request);
-  if (!await sameSecret(new URLSearchParams(raw || "").get("secret"), env.WEBHOOK_SECRET)) return page(["WEBHOOK_SECRET salah."], 401);
+  if (!await sameSecret(new URLSearchParams(raw || "").get("secret"), env.WEBHOOK_SECRET)) return page(["Incorrect WEBHOOK_SECRET."], 401);
   const api = async (method, body = {}) => {
     try {
       const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000)
       });
       return await response.json();
-    } catch { return { ok: false, description: "Telegram tidak bisa dihubungi" }; }
+    } catch { return { ok: false, description: "Telegram could not be reached" }; }
   };
-  const failed = (step, r) => page([`Gagal di ${step}: ${r.description || "tidak diketahui"}`, "Kalau tertulis Unauthorized atau Not Found, BOT_TOKEN salah."], 502);
+  const failed = (step, r) => page([`Setup failed at ${step}: ${r.description || "unknown error"}`, "If it says Unauthorized or Not Found, check BOT_TOKEN."], 502);
   const me = await api("getMe");
   if (!me.ok) return failed("getMe", me);
   const set = await api("setWebhook", {
@@ -63,7 +63,7 @@ async function setup(request, env) {
   });
   if (!set.ok) return failed("setWebhook", set);
   await api("setMyCommands", { commands: [
-    { command: "start", description: "Open menu / Mulai" },
+    { command: "start", description: "Open the menu" },
     { command: "search", description: "Find anonymous partner" },
     { command: "next", description: "Next random partner" },
     { command: "stop", description: "Stop current chat" },
@@ -72,9 +72,9 @@ async function setup(request, env) {
     { command: "admin", description: "Admin workspace" }
   ] });
   const info = await api("getWebhookInfo");
-  return page([`Berhasil. Bot: @${me.result.username}`, `Webhook: ${info.result?.url || "-"}`,
-    `Pesan tertunda: ${info.result?.pending_update_count ?? "-"}`,
-    `Error terakhir: ${info.result?.last_error_message || "tidak ada"}`, "Sekarang kirim /start ke bot."]);
+  return page([`Connected. Bot: @${me.result.username}`, `Webhook: ${info.result?.url || "-"}`,
+    `Pending updates: ${info.result?.pending_update_count ?? "-"}`,
+    `Last error: ${info.result?.last_error_message || "none"}`, "You can now send /start to the bot."]);
 }
 
 export default {
@@ -170,7 +170,7 @@ export class BotState extends DurableObject {
           this.botUsername = me.result.username;
         }
         if (!this.botUsername) { this.failed(row, meta, { code: 503, retry: 10 }); continue; }
-        payload.text = `<b>Your personal link</b>\nhttps://t.me/${escapeHtml(this.botUsername)}?start=p_${meta.personalLink}\n\nLink is ${meta.enabled ? "enabled" : "disabled"}. Share it to receive messages in your inbox. Your registered nickname is used. Chatting requires both sides' consent.`;
+        payload.text = `<b>Your personal link</b>\nhttps://t.me/${escapeHtml(this.botUsername)}?start=p_${meta.personalLink}\n\nLink is ${meta.enabled ? "enabled" : "disabled"}. Share it to receive messages in your inbox under your nickname. A live chat starts only when both sides agree.`;
       }
       const result = await this.telegram(row.method, payload);
       if (!result.ok) { this.failed(row, meta, result); continue; }
@@ -191,7 +191,7 @@ export class BotState extends DurableObject {
     this.ctx.storage.transactionSync(() => {
       this.model.exec("DELETE FROM outbox WHERE id=?", row.id);
       if (row.method !== "answerCallbackQuery") this.model.event("delivery_failed");
-      if (meta.source) this.model.send(meta.source, "A message could not be delivered. The recipient may be unavailable, the content may be protected, or the session may have ended.");
+      if (meta.source) this.model.send(meta.source, "Your message could not be delivered. The recipient may be unavailable, the content may be protected, or the session may have ended.");
     });
   }
   async schedule() {

@@ -7,7 +7,7 @@ function fixture() {
   const db = new DatabaseSync(":memory:");
   const sql = { exec(query, ...params) { const rows = db.prepare(query).all(...params); return { toArray: () => rows }; } };
   let time = Date.now(), id = 100;
-  const bot = new BotModel(sql, { ADMIN_IDS: "999", DEFAULT_LANGUAGE: "id" }, () => time);
+  const bot = new BotModel(sql, { ADMIN_IDS: "999" }, () => time);
   const atomic = fn => { db.exec("BEGIN IMMEDIATE"); try { const result = fn(); db.exec("COMMIT"); return result; } catch (e) { db.exec("ROLLBACK"); throw e; } };
   const process = update => atomic(() => bot.handle(update));
   const message = (uid, body, extra = {}) => { time += 1000; return process({ update_id: ++id, message: { message_id: id, from: { id: uid }, chat: { id: uid, type: "private" }, ...(body !== null ? { text: body } : {}), ...extra } }); };
@@ -248,8 +248,8 @@ test("poll answers are bound to the intended user and validated", () => {
   f.bot.pollAnswer({ poll_id: "p", user: { id: 1 }, option_ids: [0] }); assert.equal(f.bot.one("SELECT * FROM quiz_answers").is_correct, 1);
 });
 
-test("language preference and workflow state survive reconstruction", () => {
-  const f = fixture(); f.user(1); f.click(1, "lang:en"); f.click(1, "menu:suggest"); const bot = new BotModel(f.bot.sql, { ADMIN_IDS: "999" }); assert.equal(bot.user(1).language, "en"); assert.equal(bot.state(1).step, "feedback");
+test("workflow state survives reconstruction", () => {
+  const f = fixture(); f.user(1); f.click(1, "menu:suggest"); const bot = new BotModel(f.bot.sql, { ADMIN_IDS: "999" }); assert.equal(bot.state(1).step, "feedback");
 });
 
 test("atomic rollback does not leave partial state, dedupe markers or delivery intents", () => {
