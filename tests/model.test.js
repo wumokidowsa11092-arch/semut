@@ -286,3 +286,29 @@ test("poll quizzes send correct_option_ids", () => {
   const poll = f.effects().find(x => x.method === "sendPoll").payload;
   assert.deepEqual(poll.correct_option_ids, [1]); assert.ok(!("correct_option_id" in poll));
 });
+
+const buttons = f => f.effects().flatMap(e => e.payload.reply_markup?.inline_keyboard?.flat() || []).map(b => b.callback_data);
+
+test("registration can be completed with buttons after the nickname", () => {
+  const f = fixture(); f.message(1, "/start"); f.click(1, "age:accept"); f.message(1, "Tapper"); f.click(1, "reg:gender:other");
+  f.click(1, "reg:agegroup:25"); f.click(1, "reg:age:27"); f.click(1, "reg:region:skip");
+  f.click(1, "reg:hobby:music"); f.click(1, "reg:hobby:art"); f.click(1, "reg:hobby:art"); f.click(1, "reg:hobby:gaming"); f.click(1, "reg:hobbies:done");
+  const u = f.bot.one("SELECT * FROM users WHERE user_id=1");
+  assert.equal(u.age, 27); assert.equal(u.region, ""); assert.deepEqual(JSON.parse(u.hobbies), ["music", "gaming"]);
+  assert.ok(f.effects().some(e => e.method === "editMessageReplyMarkup"));
+  assert.ok(buttons(f).every(data => data.length <= 64));
+});
+
+test("stale or forged registration buttons change nothing", () => {
+  const f = fixture(); f.user(1); f.click(1, "reg:age:30"); f.click(1, "reg:hobby:music"); assert.equal(f.bot.state(1), null);
+  f.message(2, "/start"); f.click(2, "age:accept"); f.click(2, "reg:age:30"); assert.equal(f.bot.state(2).step, "register:name");
+});
+
+test("admins can pick the correct answer and ban reason with buttons", () => {
+  const f = fixture(); f.user(1);
+  f.click(999, "admin:newquiz:custom"); f.message(999, "Pick one please"); f.message(999, "A\nB"); f.click(999, "admin:correct:2");
+  assert.equal(f.bot.one("SELECT correct_index FROM quizzes").correct_index, 1);
+  f.click(999, "admin:ban"); f.message(999, "1"); f.click(999, "admin:reason:spam");
+  assert.equal(f.bot.one("SELECT reason FROM bans WHERE user_id=1").reason, "Spam");
+  f.click(1, "admin:reason:spam"); assert.equal(f.bot.one("SELECT COUNT(*) n FROM bans").n, 1);
+});

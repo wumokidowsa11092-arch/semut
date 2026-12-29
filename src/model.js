@@ -8,6 +8,16 @@ const defaultPrefs = { target_gender: "any", min_age: 18, max_age: 70, same_hobb
 
 // All methods are synchronous: invoke handle() inside a single storage.transactionSync.
 // State changes, update deduplication, and outbound intent commit atomically.
+const HOBBIES = ["music", "gaming", "movies", "sports", "reading", "travel", "cooking", "art", "technology", "anime"];
+const AGE_GROUPS = [[18, 24], [25, 34], [35, 44], [45, 54], [55, 64], [65, 70]];
+const BAN_REASONS = { spam: "Spam", harassment: "Harassment", inappropriate: "Inappropriate content", scam: "Scam or fraud" };
+const rowsOf = (items, size) => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
+const capital = x => x[0].toUpperCase() + x.slice(1);
+const CANCEL_ROW = [["Cancel", "prompt:cancel"]];
+const ageKeyboard = () => kb([...rowsOf(AGE_GROUPS.map(([a, b]) => [`${a}-${b}`, `reg:agegroup:${a}`]), 3), CANCEL_ROW]);
+const hobbyKeyboard = picked => kb([...rowsOf(HOBBIES.map(x => [`${picked.includes(x) ? "✅ " : ""}${capital(x)}`, `reg:hobby:${x}`]), 2),
+  [[picked.length ? `Done (${picked.length})` : "Skip", "reg:hobbies:done"]], CANCEL_ROW]);
+
 export class BotModel {
   constructor(sql, env = {}, clock = Date.now) {
     this.sql = sql; this.env = env; this.clock = clock; this.admins = new Set(parseAdminIds(env.ADMIN_IDS));
@@ -167,6 +177,7 @@ export class BotModel {
     if (!this.rate(`global:${uid}`, 20, 10)) { this.event("global_rate_limited", uid); return true; }
     if (this.banned(uid)) { this.send(uid, "Your access has been restricted. Please contact the administrator."); return true; }
     if (this.user(uid)) this.touch(uid);
+    this.tappedMessage = call?.message?.message_id;
     if (call) this.callback(uid, call.data || ""); else this.message(uid, message);
     return true;
   }
@@ -214,19 +225,20 @@ export class BotModel {
     if (state.step === "register:gender") {
       const gender = v.toLowerCase();
       if (!["male", "female", "other"].includes(gender)) { this.send(uid, "Please enter male, female, or other.", CANCEL); return; }
-      this.setState(uid, "register:age", { ...d, gender }); this.send(uid, "Please enter your age (18-70). Your age is self-declared and not verified.", CANCEL); return;
+      this.setState(uid, "register:age", { ...d, gender }); this.send(uid, "Please select your age group, or type your age (18-70). Your age is self-declared and not verified.", ageKeyboard()); return;
     }
     if (state.step === "register:age") {
-      if (!/^\d{2}$/.test(v) || Number(v) < 18 || Number(v) > 70) { this.send(uid, "Registration is limited to users aged 18 to 70.", CANCEL); return; }
-      this.setState(uid, "register:region", { ...d, age: Number(v) }); this.send(uid, "Please enter your city or region, or type skip. Do not enter a street address.", CANCEL); return;
+      if (!/^\d{2}$/.test(v) || Number(v) < 18 || Number(v) > 70) { this.send(uid, "Registration is limited to users aged 18 to 70.", ageKeyboard()); return; }
+      this.setState(uid, "register:region", { ...d, age: Number(v) }); this.send(uid, "Please type your city or region, or tap Skip. Do not enter a street address.", kb([[["Skip", "reg:region:skip"]], CANCEL_ROW])); return;
     }
     if (state.step === "register:region") {
-      if (!v) { this.send(uid, "Please enter a region, or type skip.", CANCEL); return; }
-      this.setState(uid, "register:hobbies", { ...d, region: /^(skip|-)$/i.test(v) ? "" : clean(v, 60) }); this.send(uid, "Please list your hobbies, separated by commas, or type skip.", CANCEL); return;
+      if (!v) { this.send(uid, "Please type a region, or tap Skip.", kb([[["Skip", "reg:region:skip"]], CANCEL_ROW])); return; }
+      this.setState(uid, "register:hobbies", { ...d, region: /^(skip|-)$/i.test(v) ? "" : clean(v, 60) }); this.send(uid, "Tap your hobbies, then tap Done. You may also type other hobbies, separated by commas.", hobbyKeyboard([])); return;
     }
     if (state.step === "register:hobbies") {
-      if (!v) { this.send(uid, "Please enter your hobbies, or type skip.", CANCEL); return; }
-      const hobbies = /^(skip|-)$/i.test(v) ? [] : [...new Set(v.split(",").map(x => clean(x.toLowerCase(), 30)).filter(Boolean))].slice(0, 10);
+      if (!v) { this.send(uid, "Please tap your hobbies or type them.", hobbyKeyboard(d.picked || [])); return; }
+      const typed = /^(skip|-)$/i.test(v) ? [] : v.split(",").map(x => clean(x.toLowerCase(), 30)).filter(Boolean);
+      const hobbies = [...new Set([...(d.picked || []), ...typed])].slice(0, 10);
       // INSERT OR IGNORE makes nickname immutable, even if an old registration button is replayed.
       this.exec("INSERT OR IGNORE INTO users(user_id,nickname,gender,age,region,hobbies,language,created_at,last_active) VALUES(?,?,?,?,?,?,?,?,?)", uid, d.nickname, d.gender, d.age, d.region, JSON.stringify(hobbies), "en", this.now(), this.now());
       this.exec("INSERT OR IGNORE INTO preferences(user_id) VALUES(?)", uid);
@@ -234,6 +246,26 @@ export class BotModel {
       this.send(uid, "Your registration is complete.");
       if (d.token) this.openLink(uid, d.token); else this.menu(uid);
     }
+  }
+  registrationButton(uid, data) {
+    const s = this.state(uid);
+    const [, kind, value] = data.split(":");
+    const stale = () => this.send(uid, "This button is no longer available. Please use /start.");
+    if (kind === "agegroup" && s?.step === "register:age") {
+      const group = AGE_GROUPS.find(([low]) => String(low) === value);
+      if (!group) return stale();
+      const ages = Array.from({ length: group[1] - group[0] + 1 }, (_, i) => String(group[0] + i));
+      this.send(uid, "Please select your age.", kb([...rowsOf(ages.map(a => [a, `reg:age:${a}`]), 5), CANCEL_ROW]));
+    } else if (kind === "age" && s?.step === "register:age") this.registration(uid, { text: value }, s);
+    else if (kind === "region" && s?.step === "register:region") this.registration(uid, { text: "skip" }, s);
+    else if (kind === "hobby" && s?.step === "register:hobbies" && HOBBIES.includes(value)) {
+      const before = s.data.picked || [];
+      const picked = before.includes(value) ? before.filter(x => x !== value) : [...before, value];
+      this.setState(uid, s.step, { ...s.data, picked });
+      // Update the tick marks in place instead of sending a new message for every tap.
+      this.effect("editMessageReplyMarkup", { chat_id: uid, message_id: this.tappedMessage, reply_markup: hobbyKeyboard(picked) });
+    } else if (kind === "hobbies" && s?.step === "register:hobbies") this.registration(uid, { text: "skip" }, s);
+    else stale();
   }
   callback(uid, data) {
     if (data.length > 64) return;
@@ -250,6 +282,7 @@ export class BotModel {
       const s = this.state(uid);
       if (s?.step === "register:gender") this.registration(uid, { text: data.slice(11) }, s); return;
     }
+    if (data.startsWith("reg:")) { this.registrationButton(uid, data); return; }
     if (!this.eligible(uid)) { this.onboard(uid); return; }
     if (data === "menu:home") { this.clearState(uid); this.menu(uid); return; }
     if (data === "menu:anon") { this.clearState(uid); this.send(uid, "Anonymous chat. For your safety, please do not share personal information.", ANON); return; }
@@ -493,6 +526,13 @@ export class BotModel {
       return;
     }
     if (data === "admin:backup") { this.send(uid, "No phone/VPS filesystem backups on Workers. SQLite-backed Durable Objects have Cloudflare point-in-time recovery (PITR). See the README backup section. This button does not create an off-platform backup or send the private database over Telegram.", ADMIN); return; }
+    const pick = /^admin:(correct|reason):([a-z0-9]{1,13})$/.exec(data);
+    if (pick) {
+      const state = this.state(uid), expected = pick[1] === "correct" ? "admin:quiz_correct" : "admin:ban_reason";
+      const value = pick[1] === "correct" ? pick[2] : Object.hasOwn(BAN_REASONS, pick[2]) && BAN_REASONS[pick[2]];
+      if (state?.step !== expected || !value) { this.send(uid, "This button is no longer available.", ADMIN); return; }
+      this.adminInput(uid, { text: value }, state); return;
+    }
     if (data === "admin:ban" || data === "admin:unban") {
       if (!this.promptAllowed(uid)) return;
       this.setState(uid, data, {}); this.send(uid, "Please send the user's numeric Telegram ID.", CANCEL); return;
@@ -517,7 +557,7 @@ export class BotModel {
       if (!this.user(target)) { this.send(uid, "This user is not registered.", CANCEL); return; }
       if (this.admins.has(target)) { this.send(uid, "Administrators cannot be banned.", CANCEL); return; }
       if (state.step === "admin:unban") { this.exec("DELETE FROM bans WHERE user_id=?", target); this.event("user_unbanned", target); this.clearState(uid); this.send(uid, "The user's access has been restored.", ADMIN); this.send(target, "Your access has been restored."); return; }
-      this.setState(uid, "admin:ban_reason", { target }); this.send(uid, "Please send a reason for this action (3-200 characters).", CANCEL); return;
+      this.setState(uid, "admin:ban_reason", { target }); this.send(uid, "Please select a reason, or type your own (3-200 characters).", kb([...rowsOf(Object.entries(BAN_REASONS).map(([key, label]) => [label, `admin:reason:${key}`]), 2), CANCEL_ROW])); return;
     }
     if (state.step === "admin:ban_reason") {
       if (v.length < 3 || v.length > 200) { this.send(uid, "The reason must be between 3 and 200 characters.", CANCEL); return; }
@@ -533,7 +573,8 @@ export class BotModel {
     if (state.step === "admin:quiz_options") {
       const options = v.split("\n").map(x => x.trim()).filter(Boolean);
       if (options.length < 2 || options.length > 10 || options.some(x => x.length > 100)) { this.send(uid, "Please provide 2 to 10 choices, each up to 100 characters.", CANCEL); return; }
-      this.setState(uid, "admin:quiz_correct", { ...d, options }); this.send(uid, `Please send the number of the correct choice (1-${options.length})${d.mode === "custom" ? ", or 0 for no answer key" : ""}.`, CANCEL); return;
+      this.setState(uid, "admin:quiz_correct", { ...d, options }); const numbers = options.map((o, i) => [`${i + 1}. ${clean(o, 30)}`, `admin:correct:${i + 1}`]);
+      this.send(uid, "Please select the correct choice.", kb([...numbers.map(x => [x]), ...(d.mode === "custom" ? [[["No answer key", "admin:correct:0"]]] : []), CANCEL_ROW])); return;
     }
     if (state.step === "admin:quiz_correct") {
       if (!/^\d{1,2}$/.test(v) || +v > d.options.length || +v < (d.mode === "poll" ? 1 : 0)) { this.send(uid, "That is not a valid choice number.", CANCEL); return; }
