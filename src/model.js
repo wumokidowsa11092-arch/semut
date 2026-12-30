@@ -3,7 +3,15 @@ import { kb, escapeHtml as h, clean, CANCEL, BACK, ANON, CHAT, ADMIN, home, pers
 
 export const parseAdminIds = raw => String(raw || "").split(",").map(s => s.trim()).filter(s => /^[1-9]\d*$/.test(s) && Number.isSafeInteger(Number(s))).map(Number);
 export const validId = id => Number.isSafeInteger(id) && id > 0;
-const newToken = () => crypto.randomUUID().replaceAll("-", "");
+// Personal link codes are kept short; raise LINK_LENGTH if the bot grows large.
+const LINK_LENGTH = 7;
+const LINK_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const randomCode = () => {
+  let code = "";
+  // Bytes of 248 and above are discarded so every character is equally likely.
+  while (code.length < LINK_LENGTH) for (const byte of crypto.getRandomValues(new Uint8Array(16))) if (byte < 248 && code.length < LINK_LENGTH) code += LINK_CHARS[byte % 62];
+  return code;
+};
 const defaultPrefs = { target_gender: "any", min_age: 18, max_age: 70, same_hobby: 0 };
 
 // All methods are synchronous: invoke handle() inside a single storage.transactionSync.
@@ -127,13 +135,19 @@ export class BotModel {
     this.setState(uid, "register:consent", { token });
     this.send(uid, "👋 Welcome to Semut. No email or OTP is required. You must be between 18 and 70 years old to use this service. Your age is self-declared and is not independently verified. Please do not share personal information.", kb([[["I am 18 or older", "age:accept"]], [["Cancel", "age:decline"]]]));
   }
+  newToken() {
+    let code;
+    do code = randomCode(); while (this.one("SELECT 1 FROM users WHERE personal_token=? UNION ALL SELECT 1 FROM link_aliases WHERE token=?", code, code));
+    return code;
+  }
   openLink(uid, token) {
-    const owner = this.one("SELECT * FROM users WHERE personal_token=? AND personal_enabled=1", token);
-    if (!owner || owner.user_id === uid || !this.eligible(owner.user_id) || this.blocked(owner.user_id, uid)) { this.send(uid, "This personal link is currently unavailable."); return; }
+    // link_aliases keeps previously shared long links working.
+    const owner = this.one("SELECT * FROM users WHERE personal_enabled=1 AND (personal_token=? OR user_id=(SELECT user_id FROM link_aliases WHERE token=?))", token, token);
+    if (!owner || owner.user_id === uid || !this.eligible(owner.user_id) || this.blocked(owner.user_id, uid)) { this.send(uid, "⚠️ This personal link is currently unavailable."); return; }
     if (!this.eligible(uid)) { this.onboard(uid, token); return; }
     if (this.session(uid)) { this.send(uid, "Please end your active chat before opening a personal link."); return; }
     this.exec("DELETE FROM queue WHERE user_id=?", uid);
-    this.setState(uid, "personal:message", { owner: owner.user_id, token });
+    this.setState(uid, "personal:message", { owner: owner.user_id, token: owner.personal_token });
     this.send(uid, `Send a message to <b>${h(owner.nickname)}</b> (text only, up to 2,000 characters). Your nickname will be shown; your Telegram username will not.`, CANCEL);
   }
   usableThread(id, uid) {
@@ -153,7 +167,7 @@ export class BotModel {
     // Keep only Telegram message references, never the submitted message body.
     const success = [];
     if (notice) success.push({ uid: recipient, body: notice.body, markup: notice.markup });
-    if (meta.confirm) success.push({ uid, body: "Your message has been delivered.", markup: BACK });
+    if (meta.confirm) success.push({ uid, body: "✅ Your message has been delivered.", markup: BACK });
     this.effect("copyMessage", { chat_id: recipient, from_chat_id: uid, message_id: message.message_id }, { ...meta, source: uid, success });
   }
   handle(update) {
@@ -175,7 +189,7 @@ export class BotModel {
     const uid = actor.id;
     if (call) this.effect("answerCallbackQuery", { callback_query_id: call.id });
     if (!this.rate(`global:${uid}`, 20, 10)) { this.event("global_rate_limited", uid); return true; }
-    if (this.banned(uid)) { this.send(uid, "Your access has been restricted. Please contact the administrator."); return true; }
+    if (this.banned(uid)) { this.send(uid, "⚠️ Your access has been restricted. Please contact the administrator."); return true; }
     if (this.user(uid)) this.touch(uid);
     this.tappedMessage = call?.message?.message_id;
     if (call) this.callback(uid, call.data || ""); else this.message(uid, message);
@@ -196,7 +210,7 @@ export class BotModel {
       }
       if (!this.eligible(uid)) { this.onboard(uid); return; }
       if (command === "/search") this.search(uid);
-      else if (command === "/stop") { this.end(uid); this.clearState(uid); this.send(uid, "Your chat or search has been stopped.", ANON); }
+      else if (command === "/stop") { this.end(uid); this.clearState(uid); this.send(uid, "⏹️ Your chat or search has been stopped.", ANON); }
       else if (command === "/next") { if (this.session(uid)?.kind === "personal") { this.send(uid, "Please use /stop to end your personal chat first."); return; } this.end(uid, "Your partner has moved to another conversation."); this.search(uid); }
       else this.send(uid, "Unknown command. Available commands: /start, /search, /next, /stop, /cancel, /myid, and /admin.");
       return;
@@ -208,7 +222,7 @@ export class BotModel {
     if (state) { this.input(uid, m, state); return; }
     const s = this.session(uid);
     if (!s) { this.send(uid, "To begin, open Anonymous chat and select Search.", ANON); return; }
-    if (!this.rate(`relay:${uid}`, 8, 10)) { this.event("relay_rate_limited", uid); this.send(uid, "You are sending messages too quickly. Please try again in a few seconds."); return; }
+    if (!this.rate(`relay:${uid}`, 8, 10)) { this.event("relay_rate_limited", uid); this.send(uid, "⏳ You are sending messages too quickly. Please try again in a few seconds."); return; }
     if (!this.supported(m)) { this.send(uid, "Please send text, a photo, video, voice message, audio, animation, sticker, or document. Contacts and locations are disabled to protect your identity."); return; }
     this.copy(uid, this.partner(s, uid), m, { guard: "session", session: s.id, sender: uid, recipient: this.partner(s, uid) });
   }
@@ -270,8 +284,8 @@ export class BotModel {
   callback(uid, data) {
     if (data.length > 64) return;
     if (data.startsWith("admin:")) { this.admin(uid, data); return; }
-    if (data === "prompt:cancel" || data === "report:cancel" || data === "anon:report_cancel" || data === "personal:reply_cancel") { this.clearState(uid); this.send(uid, "The action has been cancelled."); return; }
-    if (data === "age:decline") { this.clearState(uid); this.send(uid, "Registration has been cancelled."); return; }
+    if (data === "prompt:cancel" || data === "report:cancel" || data === "anon:report_cancel" || data === "personal:reply_cancel") { this.clearState(uid); this.send(uid, "⏹️ The action has been cancelled."); return; }
+    if (data === "age:decline") { this.clearState(uid); this.send(uid, "⏹️ Registration has been cancelled."); return; }
     if (data === "age:accept") {
       if (this.user(uid)) { this.menu(uid); return; }
       const s = this.state(uid);
@@ -287,12 +301,12 @@ export class BotModel {
     if (data === "menu:home") { this.clearState(uid); this.menu(uid); return; }
     if (data === "menu:anon") { this.clearState(uid); this.send(uid, "💬 Anonymous chat. For your safety, please do not share personal information.", ANON); return; }
     if (data === "anon:search") { this.search(uid); return; }
-    if (data === "anon:stop") { this.end(uid); this.clearState(uid); this.send(uid, "Your chat or search has been stopped.", ANON); return; }
+    if (data === "anon:stop") { this.end(uid); this.clearState(uid); this.send(uid, "⏹️ Your chat or search has been stopped.", ANON); return; }
     if (data === "anon:next") { if (this.session(uid)?.kind === "personal") { this.send(uid, "Please end your personal chat first."); return; } this.end(uid, "Your partner has moved to another conversation."); this.search(uid); return; }
     if (data === "anon:block") {
       const s = this.session(uid);
       if (!s) { this.send(uid, "You do not have an active partner."); return; }
-      this.block(uid, this.partner(s, uid)); this.send(uid, "Your partner has been blocked. You will not be matched with them again.", ANON); return;
+      this.block(uid, this.partner(s, uid)); this.send(uid, "🚫 Your partner has been blocked. You will not be matched with them again.", ANON); return;
     }
     if (data === "anon:report") {
       const s = this.session(uid);
@@ -326,7 +340,7 @@ export class BotModel {
     if (data === "menu:personal" || data.startsWith("personal:")) { this.personal(uid, data); return; }
     if (data === "menu:profile") {
       const u = this.user(uid);
-      this.send(uid, `👤 <b>Your profile</b>\nNickname: ${h(u.nickname)}\nGender: ${h(u.gender)}\nSelf-declared age: ${u.age}\nRegion: ${h(u.region || "-")}\nHobbies: ${h(JSON.parse(u.hobbies).join(", ") || "-")}\n\nYour nickname cannot be changed. No email address is collected.`); return;
+      this.send(uid, `👤 <b>Your profile</b>\nNickname: ${h(u.nickname)}\nGender: ${h(capital(u.gender))}\nSelf-declared age: ${u.age}\nRegion: ${h(u.region || "-")}\nHobbies: ${h(JSON.parse(u.hobbies).join(", ") || "-")}\n\nYour nickname cannot be changed. No email address is collected.`); return;
     }
     if (data === "menu:leaderboard") {
       const rows = this.rows("SELECT nickname,activity_score FROM users WHERE user_id NOT IN (SELECT user_id FROM bans) ORDER BY activity_score DESC,last_active DESC LIMIT 10");
@@ -370,7 +384,10 @@ export class BotModel {
   personal(uid, data) {
     if (data === "menu:personal") {
       let u = this.user(uid);
-      if (!u.personal_token) { this.exec("UPDATE users SET personal_token=? WHERE user_id=?", newToken(), uid); u = this.user(uid); }
+      if (!u.personal_token || u.personal_token.length > LINK_LENGTH) {
+        if (u.personal_token) this.exec("INSERT OR IGNORE INTO link_aliases VALUES(?,?)", u.personal_token, uid);
+        this.exec("UPDATE users SET personal_token=? WHERE user_id=?", this.newToken(), uid); u = this.user(uid);
+      }
       // Bot username is fetched during delivery, never a required deployment variable.
       this.effect("sendMessage", { chat_id: uid, text: "", parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: kb([[[u.personal_enabled ? "Disable link" : "Enable link", "personal:toggle"]], [["Regenerate (max 2)", "personal:regen"], ["Inbox", "personal:history:0"]], [["Menu", "menu:home"]]]) }, { personalLink: u.personal_token, enabled: !!u.personal_enabled }); return;
     }
@@ -381,12 +398,13 @@ export class BotModel {
         this.exec("UPDATE requests SET status='cancelled' WHERE owner_id=? AND status='pending'", uid);
         const s = this.session(uid); if (s?.kind === "personal" && s.user_a === uid) this.end(uid, "The link owner has disabled their link.");
       }
-      this.event("link_toggled", uid); this.send(uid, enabled ? "Your link has been enabled." : "Your link has been disabled. Incoming messages and pending requests have been stopped."); return;
+      this.event("link_toggled", uid); this.send(uid, enabled ? "✅ Your link has been enabled." : "Your link has been disabled. Incoming messages and pending requests have been stopped."); return;
     }
     if (data === "personal:regen") {
       const u = this.user(uid);
       if (u.personal_regens >= 2) { this.send(uid, "You have already used both link regenerations."); return; }
-      this.exec("UPDATE users SET personal_token=?,personal_regens=personal_regens+1 WHERE user_id=?", newToken(), uid);
+      this.exec("DELETE FROM link_aliases WHERE user_id=?", uid);
+      this.exec("UPDATE users SET personal_token=?,personal_regens=personal_regens+1 WHERE user_id=?", this.newToken(), uid);
       this.event("link_regenerated", uid); this.personal(uid, "menu:personal"); return;
     }
     if (data.startsWith("personal:history")) {
@@ -394,7 +412,7 @@ export class BotModel {
       const total = this.one("SELECT COUNT(*) n FROM threads WHERE owner_id=? AND removed=0", uid).n;
       const pages = Math.max(1, Math.ceil(total / 6)), page = Math.min(requested, pages - 1);
       const rows = this.rows("SELECT t.*,u.nickname FROM threads t JOIN users u ON u.user_id=t.sender_id WHERE t.owner_id=? AND t.removed=0 ORDER BY t.updated_at DESC LIMIT 6 OFFSET ?", uid, page * 6);
-      this.send(uid, `📥 <b>Inbox ${page + 1}/${pages}</b>\n\n` + (rows.map(t => `#${t.id}: ${h(t.nickname)} - ${h(t.status)}`).join("\n") || "Your inbox is currently empty."), kb([
+      this.send(uid, `📥 <b>Inbox ${page + 1}/${pages}</b>\n\n` + (rows.map(t => `#${t.id}: ${h(t.nickname)} - ${h(capital(t.status))}`).join("\n") || "Your inbox is currently empty."), kb([
         ...rows.map(t => [[`Open ${clean(t.nickname, 20)} #${t.id}`, `personal:open:${t.id}`]]),
         ...(page > 0 ? [[["Previous", `personal:history:${page - 1}`]]] : []),
         ...(page + 1 < pages ? [[["Next", `personal:history:${page + 1}`]]] : []), [["Menu", "menu:home"]]
@@ -407,8 +425,8 @@ export class BotModel {
     if (action === "end" || action === "session_report") {
       const s = this.session(uid);
       if (!s || s.kind !== "personal" || s.id !== id) { this.send(uid, "That chat is no longer active."); return; }
-      if (action === "end") { this.end(uid); this.send(uid, "Your personal chat has ended. Your Telegram message history has not been deleted."); }
-      else this.reportPrompt(uid, this.partner(s, uid), "personal", "Personal chatting session", { session: s.id });
+      if (action === "end") { this.end(uid); this.send(uid, "⏹️ Your personal chat has ended. Your Telegram message history has not been deleted."); }
+      else this.reportPrompt(uid, this.partner(s, uid), "personal", "Personal chat session", { session: s.id });
       return;
     }
     if (action === "req_accept" || action === "req_decline") { this.decide(uid, id, action === "req_accept"); return; }
@@ -418,8 +436,8 @@ export class BotModel {
     // Reporting comes before the availability checks: removing, blocking or disabling must not stop it.
     if (action === "report" || action === "sender_report") { this.reportPrompt(uid, uid === t.owner_id ? t.sender_id : t.owner_id, "personal", "Personal inbox message", { thread: id }); return; }
     if (t.removed) { this.send(uid, "This conversation has been removed."); return; }
-    if (action === "open") { this.send(uid, `Conversation #${id} with <b>${h(this.user(t.sender_id)?.nickname)}</b> - ${h(t.status)}. Message contents are not stored.`, threadControls(id)); return; }
-    if (action === "block") { this.block(uid, t.sender_id); this.send(uid, "The sender has been blocked."); return; }
+    if (action === "open") { this.send(uid, `Conversation #${id} with <b>${h(this.user(t.sender_id)?.nickname)}</b> - ${h(capital(t.status))}. Message contents are not stored.`, threadControls(id)); return; }
+    if (action === "block") { this.block(uid, t.sender_id); this.send(uid, "🚫 The sender has been blocked."); return; }
     if (action === "skip" || action === "remove") {
       const s = this.session(uid); if (s?.thread_id === id) this.end(uid, "The link owner has closed this conversation.");
       this.exec("UPDATE requests SET status='cancelled' WHERE thread_id=? AND status='pending'", id);
@@ -432,12 +450,12 @@ export class BotModel {
       this.setState(uid, "personal:reply", { thread: id }); this.send(uid, "Please send your reply (text or supported media). It will be delivered to this conversation only.", CANCEL); return;
     }
     if (action === "request") {
-      if (!this.rate(`request:${uid}:${t.sender_id}`, 3, 3600)) { this.send(uid, "Too many requests. Please try again later."); return; }
+      if (!this.rate(`request:${uid}:${t.sender_id}`, 3, 3600)) { this.send(uid, "⏳ Too many requests. Please try again later."); return; }
       if (this.session(uid) || this.session(t.sender_id)) { this.send(uid, "One of you is already in an active chat."); return; }
       if (this.one("SELECT 1 FROM requests WHERE thread_id=? AND status='pending' AND expires_at>?", id, this.now())) { this.send(uid, "A chat request is already pending."); return; }
       const rid = this.one("INSERT INTO requests(thread_id,owner_id,sender_id,expires_at) VALUES(?,?,?,?) RETURNING id", id, uid, t.sender_id, this.now() + 300000).id;
       this.send(t.sender_id, `<b>${h(this.user(uid).nickname)}</b> has invited you to chat. The request expires in 5 minutes. Telegram usernames remain private.`, kb([[["Accept", `personal:req_accept:${rid}`], ["Decline", `personal:req_decline:${rid}`]]]), { guard: "thread", thread: id, sender: uid });
-      this.send(uid, "Your invitation has been sent. The chat will begin once it is accepted."); return;
+      this.send(uid, "✅ Your invitation has been sent. The chat will begin once it is accepted."); return;
     }
     this.send(uid, "This action is no longer available.");
   }
@@ -462,20 +480,20 @@ export class BotModel {
     const { step, data: d } = state, v = m.text?.trim() || "";
     if (step === "photo") {
       if (!m.photo?.length) { this.send(uid, "Please send a photo, not text or a document.", CANCEL); return; }
-      this.exec("UPDATE users SET photo_file_id=? WHERE user_id=?", m.photo.at(-1).file_id, uid); this.clearState(uid); this.send(uid, "Your photo has been saved. It will be shared with future chat partners until you disable it."); return;
+      this.exec("UPDATE users SET photo_file_id=? WHERE user_id=?", m.photo.at(-1).file_id, uid); this.clearState(uid); this.send(uid, "✅ Your photo has been saved. It will be shared with future chat partners until you disable it."); return;
     }
     if (step === "feedback") {
       if (v.length < 3 || v.length > 1500) { this.send(uid, "Feedback must be between 3 and 1,500 characters.", CANCEL); return; }
-      if (!this.rate(`feedback:${uid}`, 3, 3600)) { this.send(uid, "You have reached the feedback limit. Please try again later."); return; }
+      if (!this.rate(`feedback:${uid}`, 3, 3600)) { this.send(uid, "⏳ You have reached the feedback limit. Please try again later."); return; }
       // Copy by reference; do not retain feedback message text in SQLite.
       for (const admin of this.admins) this.copy(uid, admin, m, {}, { body: `Feedback from user <code>${uid}</code>`, markup: ADMIN });
-      this.clearState(uid); this.send(uid, "Thank you. Your feedback has been sent to the administrators."); return;
+      this.clearState(uid); this.send(uid, "✅ Thank you. Your feedback has been sent to the administrators."); return;
     }
     if (step === "personal:message") {
       const owner = this.user(d.owner);
-      if (!owner || !owner.personal_enabled || owner.personal_token !== d.token || !this.eligible(d.owner) || this.blocked(uid, d.owner) || this.session(uid)) { this.clearState(uid); this.send(uid, "This link is no longer available."); return; }
+      if (!owner || !owner.personal_enabled || owner.personal_token !== d.token || !this.eligible(d.owner) || this.blocked(uid, d.owner) || this.session(uid)) { this.clearState(uid); this.send(uid, "⚠️ This link is no longer available."); return; }
       if (!v || v.length > 2000) { this.send(uid, "Please send a text message of 1 to 2,000 characters.", CANCEL); return; }
-      if (!this.rate(`personal:${uid}`, 3, 60) || !this.rate(`target:${d.owner}:${uid}`, 5, 3600)) { this.send(uid, "You have reached the message limit. Please try again later."); return; }
+      if (!this.rate(`personal:${uid}`, 3, 60) || !this.rate(`target:${d.owner}:${uid}`, 5, 3600)) { this.send(uid, "⏳ You have reached the message limit. Please try again later."); return; }
       let t = this.one("SELECT * FROM threads WHERE owner_id=? AND sender_id=?", d.owner, uid);
       if (t?.status === "blocked") { this.clearState(uid); this.send(uid, "This conversation is unavailable."); return; }
       if (t) this.exec("UPDATE threads SET removed=0,status=CASE WHEN status='active' THEN status ELSE 'inbox' END,updated_at=? WHERE id=?", this.now(), t.id);
@@ -487,7 +505,7 @@ export class BotModel {
       const t = this.usableThread(d.thread, uid);
       if (!t || this.session(uid)) { this.clearState(uid); this.send(uid, "This conversation is unavailable, or you are already in a chat."); return; }
       if (!this.supported(m)) { this.send(uid, "Please send text or supported media. Contacts and locations cannot be forwarded.", CANCEL); return; }
-      if (!this.rate(`reply:${uid}`, 6, 60) || !this.rate(`replypair:${t.id}`, 12, 3600)) { this.send(uid, "You have reached the reply limit. Please try again later."); return; }
+      if (!this.rate(`reply:${uid}`, 6, 60) || !this.rate(`replypair:${t.id}`, 12, 3600)) { this.send(uid, "⏳ You have reached the reply limit. Please try again later."); return; }
       const recipient = uid === t.owner_id ? t.sender_id : t.owner_id;
       this.copy(uid, recipient, m, { guard: "thread", thread: t.id, sender: uid, confirm: true }, { body: `New reply from <b>${h(this.user(uid).nickname)}</b>`, markup: threadControls(t.id, recipient === t.owner_id) });
       this.exec("UPDATE threads SET updated_at=? WHERE id=?", this.now(), t.id); this.clearState(uid); return;
@@ -498,21 +516,21 @@ export class BotModel {
       const current = this.session(uid);
       const thread = d.thread && this.one("SELECT * FROM threads WHERE id=?", d.thread);
       if (d.session && (!this.reportable(uid, d.session) || current && current.id !== d.session) || d.thread && ![thread?.owner_id, thread?.sender_id].includes(uid)) { this.clearState(uid); this.send(uid, "This report has expired. Please start a new one."); return; }
-      if (!this.rate(`report:${uid}`, 5, 3600)) { this.clearState(uid); this.send(uid, "You have reached the report limit. Please try again later."); return; }
+      if (!this.rate(`report:${uid}`, 5, 3600)) { this.clearState(uid); this.send(uid, "⏳ You have reached the report limit. Please try again later."); return; }
       const id = this.one("INSERT INTO reports(reporter_id,reported_id,kind,reason,evidence_file_id,evidence_kind,created_at) VALUES(?,?,?,?,?,?,?) RETURNING id", uid, d.target, d.kind, d.reason, evidence, m.photo ? "photo" : "document", this.now()).id;
       if (this.session(uid) && this.partner(this.session(uid), uid) === d.target) this.end(uid, "The chat ended after a report was submitted.");
       for (const admin of this.admins) {
-        this.effect(m.photo ? "sendPhoto" : "sendDocument", { chat_id: admin, [m.photo ? "photo" : "document"]: evidence, caption: `Report #${id}\nReporter ID: ${uid}\nReported ID: ${d.target}\nType: ${d.kind}\nReason: ${d.reason}` });
+        this.effect(m.photo ? "sendPhoto" : "sendDocument", { chat_id: admin, [m.photo ? "photo" : "document"]: evidence, caption: `Report #${id}\nReporter ID: ${uid}\nReported ID: ${d.target}\nType: ${d.kind}\nReason: ${capital(d.reason)}` });
       }
-      this.event("report_submitted", uid); this.clearState(uid); this.send(uid, `Report #${id} has been submitted to the administrators. Thank you.`); return;
+      this.event("report_submitted", uid); this.clearState(uid); this.send(uid, `✅ Report #${id} has been submitted to the administrators. Thank you.`); return;
     }
     this.clearState(uid); this.send(uid, "This action has expired. Please use /start.");
   }
   admin(uid, data) {
-    if (!this.admins.has(uid)) { this.send(uid, "Access denied. This area is restricted to administrators."); return; }
+    if (!this.admins.has(uid)) { this.send(uid, "⚠️ Access denied. This area is restricted to administrators."); return; }
     if (data === "admin:panel" || data === "admin:moderation") { this.clearState(uid); this.send(uid, "🛠️ <b>Admin panel</b>\nPlease choose an option below.", ADMIN); return; }
     if (data === "admin:stats") {
-      const stats = ["users", "queue", "reports", "quizzes", "bans", "outbox"].map(table => `${table}: ${this.one(`SELECT COUNT(*) n FROM ${table}`).n}`);
+      const stats = [["users", "Registered users"], ["queue", "Waiting in queue"], ["reports", "Reports"], ["quizzes", "Quizzes"], ["bans", "Restricted users"], ["outbox", "Pending deliveries"]].map(([table, name]) => `${name}: ${this.one(`SELECT COUNT(*) n FROM ${table}`).n}`);
       this.send(uid, `📊 <b>Bot statistics</b>\n${stats.join("\n")}\nActive chats: ${this.one("SELECT COUNT(*) n FROM sessions WHERE ended_at IS NULL").n}`, ADMIN); return;
     }
     if (data === "admin:security") {
@@ -525,7 +543,7 @@ export class BotModel {
       for (const r of rows.slice(0, 3)) this.effect(r.evidence_kind === "photo" ? "sendPhoto" : "sendDocument", { chat_id: uid, [r.evidence_kind === "photo" ? "photo" : "document"]: r.evidence_file_id, caption: `Evidence for report #${r.id}` });
       return;
     }
-    if (data === "admin:backup") { this.send(uid, "No phone/VPS filesystem backups on Workers. SQLite-backed Durable Objects have Cloudflare point-in-time recovery (PITR). See the README backup section. This button does not create an off-platform backup or send the private database over Telegram.", ADMIN); return; }
+    if (data === "admin:backup") { this.send(uid, "💾 <b>Backup guidance</b>\nThe database is protected by Cloudflare point-in-time recovery. Please refer to the backup section of the README. This option does not create a separate copy or send any data through Telegram.", ADMIN); return; }
     const pick = /^admin:(correct|reason):([a-z0-9]{1,13})$/.exec(data);
     if (pick) {
       const state = this.state(uid), expected = pick[1] === "correct" ? "admin:quiz_correct" : "admin:ban_reason";
@@ -556,7 +574,7 @@ export class BotModel {
       const target = Number(v);
       if (!this.user(target)) { this.send(uid, "This user is not registered.", CANCEL); return; }
       if (this.admins.has(target)) { this.send(uid, "Administrators cannot be banned.", CANCEL); return; }
-      if (state.step === "admin:unban") { this.exec("DELETE FROM bans WHERE user_id=?", target); this.event("user_unbanned", target); this.clearState(uid); this.send(uid, "The user's access has been restored.", ADMIN); this.send(target, "Your access has been restored."); return; }
+      if (state.step === "admin:unban") { this.exec("DELETE FROM bans WHERE user_id=?", target); this.event("user_unbanned", target); this.clearState(uid); this.send(uid, "✅ The user's access has been restored.", ADMIN); this.send(target, "✅ Your access has been restored."); return; }
       this.setState(uid, "admin:ban_reason", { target }); this.send(uid, "Please select a reason, or type your own (3-200 characters).", kb([...rowsOf(Object.entries(BAN_REASONS).map(([key, label]) => [label, `admin:reason:${key}`]), 2), CANCEL_ROW])); return;
     }
     if (state.step === "admin:ban_reason") {
@@ -564,7 +582,7 @@ export class BotModel {
       this.exec("INSERT INTO bans VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET admin_id=excluded.admin_id,reason=excluded.reason,created_at=excluded.created_at", d.target, uid, clean(v, 200), this.now());
       this.end(d.target, "This chat was ended by a moderator."); this.clearState(d.target);
       this.exec("UPDATE requests SET status='cancelled' WHERE status='pending' AND (owner_id=? OR sender_id=?)", d.target, d.target);
-      this.clearState(uid); this.event("user_banned", d.target); this.send(uid, `User ${d.target} has been restricted.`, ADMIN); this.send(d.target, `Your access has been restricted. Reason: ${h(clean(v, 200))}`); return;
+      this.clearState(uid); this.event("user_banned", d.target); this.send(uid, `User ${d.target} has been restricted.`, ADMIN); this.send(d.target, `⚠️ Your access has been restricted. Reason: ${h(clean(v, 200))}`); return;
     }
     if (state.step === "admin:quiz_question") {
       if (v.length < 5 || v.length > 250) { this.send(uid, "The question must be between 5 and 250 characters.", CANCEL); return; }
@@ -579,7 +597,7 @@ export class BotModel {
     if (state.step === "admin:quiz_correct") {
       if (!/^\d{1,2}$/.test(v) || +v > d.options.length || +v < (d.mode === "poll" ? 1 : 0)) { this.send(uid, "That is not a valid choice number.", CANCEL); return; }
       const id = this.one("INSERT INTO quizzes(mode,question,options,correct_index,created_by) VALUES(?,?,?,?,?) RETURNING id", d.mode, d.question, JSON.stringify(d.options), +v === 0 ? null : +v - 1, uid).id;
-      this.clearState(uid); this.send(uid, `Quiz #${id} has been created and enabled.`, ADMIN); return;
+      this.clearState(uid); this.send(uid, `✅ Quiz #${id} has been created and enabled.`, ADMIN); return;
     }
     this.clearState(uid);
   }
@@ -595,14 +613,14 @@ export class BotModel {
     if (!q) { this.send(uid, "This quiz is unavailable."); return; }
     const options = JSON.parse(q.options);
     if (match[1] === "open") {
-      if (!this.rate(`quizopen:${uid}`, 5, 60)) { this.send(uid, "You have reached the quiz limit. Please try again shortly."); return; }
+      if (!this.rate(`quizopen:${uid}`, 5, 60)) { this.send(uid, "⏳ You have reached the quiz limit. Please try again shortly."); return; }
       if (q.mode === "poll") this.effect("sendPoll", { chat_id: uid, question: q.question, options: options.map(value => ({ text: value })), type: "quiz", is_anonymous: false, correct_option_ids: [q.correct_index] }, { pollQuiz: q.id, pollUser: uid });
       else this.send(uid, `${h(q.question)}\n\nYour answer will be shared with the administrators.`, kb(options.map((o, i) => [[clean(o, 40), `quiz:answer:${q.id}:${i}`]])));
       return;
     }
     const index = Number(match[3]);
     if (match[3] === undefined || index >= options.length || q.mode !== "custom") { this.send(uid, "That answer is not valid."); return; }
-    this.recordAnswer(uid, q, index); this.send(uid, "Your answer has been recorded.");
+    this.recordAnswer(uid, q, index); this.send(uid, "✅ Your answer has been recorded.");
   }
   recordAnswer(uid, q, index) {
     if (!this.eligible(uid) || !this.rate(`quizanswer:${uid}`, 10, 60)) return;

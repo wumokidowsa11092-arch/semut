@@ -64,12 +64,12 @@ async function setup(request, env) {
   if (!set.ok) return failed("setWebhook", set);
   await api("setMyCommands", { commands: [
     { command: "start", description: "Open the menu" },
-    { command: "search", description: "Find anonymous partner" },
-    { command: "next", description: "Next random partner" },
-    { command: "stop", description: "Stop current chat" },
-    { command: "cancel", description: "Cancel current prompt" },
+    { command: "search", description: "Find an anonymous partner" },
+    { command: "next", description: "Move to another partner" },
+    { command: "stop", description: "End the current chat or search" },
+    { command: "cancel", description: "Cancel the current action" },
     { command: "myid", description: "Show your Telegram numeric ID" },
-    { command: "admin", description: "Admin workspace" }
+    { command: "admin", description: "Open the administrator panel" }
   ] });
   const info = await api("getWebhookInfo");
   return page([`Connected. Bot: @${me.result.username}`, `Webhook: ${info.result?.url || "-"}`,
@@ -170,7 +170,7 @@ export class BotState extends DurableObject {
           this.botUsername = me.result.username;
         }
         if (!this.botUsername) { this.failed(row, meta, { code: 503, retry: 10 }); continue; }
-        payload.text = `<b>Your personal link</b>\nhttps://t.me/${escapeHtml(this.botUsername)}?start=p_${meta.personalLink}\n\nLink is ${meta.enabled ? "enabled" : "disabled"}. Share it to receive messages in your inbox under your nickname. A live chat starts only when both sides agree.`;
+        payload.text = `🔗 <b>Your personal link</b>\nhttps://t.me/${escapeHtml(this.botUsername)}?start=p_${meta.personalLink}\n\nLink is ${meta.enabled ? "enabled" : "disabled"}. Share it to receive messages in your inbox under your nickname. A live chat starts only when both sides agree.`;
       }
       const result = await this.telegram(row.method, payload);
       if (!result.ok) { this.failed(row, meta, result); continue; }

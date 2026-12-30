@@ -7,6 +7,7 @@ export const SCHEMA = [
     activity_score INTEGER NOT NULL DEFAULT 0, personal_enabled INTEGER NOT NULL DEFAULT 1,
     personal_token TEXT UNIQUE, personal_regens INTEGER NOT NULL DEFAULT 0, photo_file_id TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS link_aliases (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS activity_days (user_id INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY(user_id,day))`,
   `CREATE TABLE IF NOT EXISTS preferences (user_id INTEGER PRIMARY KEY, target_gender TEXT NOT NULL DEFAULT 'any', min_age INTEGER NOT NULL DEFAULT 18, max_age INTEGER NOT NULL DEFAULT 70, same_hobby INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS queue (user_id INTEGER PRIMARY KEY, queued_at INTEGER NOT NULL)`,

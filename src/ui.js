@@ -40,5 +40,5 @@ export const threadControls = (id, owner = true) => owner
   : kb([[["Reply", `personal:sender_reply:${id}`], ["Report", `personal:sender_report:${id}`]]]);
 export const ADMIN = kb([[["Statistics", "admin:stats"], ["Security", "admin:security"]], [["Ban", "admin:ban"], ["Unban", "admin:unban"]], [["New button quiz", "admin:newquiz:custom"], ["New poll quiz", "admin:newquiz:poll"]], [["Manage quizzes", "admin:quizzes"], ["Recent reports", "admin:reports"]], [["Backup guidance", "admin:backup"], ["Menu", "menu:home"]]]);
 export function filterControls(p) {
-  return kb([[[`Gender: ${p.target_gender}`, "filter:gender"]], [[`Age: ${p.min_age}-${p.max_age}`, "filter:age"]], [[`Same hobby: ${p.same_hobby ? "ON" : "OFF"}`, "filter:hobby"]], [["Reset", "filter:reset"], ["Back", "menu:anon"]]]);
+  return kb([[[`Gender: ${p.target_gender[0].toUpperCase()}${p.target_gender.slice(1)}`, "filter:gender"]], [[`Age: ${p.min_age}-${p.max_age}`, "filter:age"]], [[`Same hobby: ${p.same_hobby ? "ON" : "OFF"}`, "filter:hobby"]], [["Reset", "filter:reset"], ["Back", "menu:anon"]]]);
 }

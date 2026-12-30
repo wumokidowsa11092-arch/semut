@@ -312,3 +312,14 @@ test("admins can pick the correct answer and ban reason with buttons", () => {
   assert.equal(f.bot.one("SELECT reason FROM bans WHERE user_id=1").reason, "Spam");
   f.click(1, "admin:reason:spam"); assert.equal(f.bot.one("SELECT COUNT(*) n FROM bans").n, 1);
 });
+
+test("personal link codes are short and earlier long links keep working", () => {
+  const f = fixture(); f.user(1); f.user(2);
+  const old = "0123456789abcdef0123456789abcdef";
+  f.bot.exec("UPDATE users SET personal_token=? WHERE user_id=1", old);
+  f.click(1, "menu:personal");
+  const code = f.bot.user(1).personal_token; assert.match(code, /^[A-Za-z0-9]{7}$/);
+  f.message(2, `/start p_${old}`); f.message(2, "hello"); assert.equal(f.bot.one("SELECT COUNT(*) n FROM threads").n, 1);
+  f.click(1, "personal:regen"); f.message(2, `/start p_${old}`); assert.equal(f.bot.state(2), null);
+  f.message(2, `/start p_${code}`); assert.equal(f.bot.state(2), null);
+});

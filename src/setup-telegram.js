@@ -24,12 +24,12 @@ const me = await api("getMe");
 console.log(`Configuring @${me.username}`);
 await api("setMyCommands", { commands: [
   { command: "start", description: "Open the menu" },
-  { command: "search", description: "Find anonymous partner" },
-  { command: "next", description: "Next random partner" },
-  { command: "stop", description: "Stop current chat" },
-  { command: "cancel", description: "Cancel current prompt" },
+  { command: "search", description: "Find an anonymous partner" },
+  { command: "next", description: "Move to another partner" },
+  { command: "stop", description: "End the current chat or search" },
+  { command: "cancel", description: "Cancel the current action" },
   { command: "myid", description: "Show your Telegram numeric ID" },
-  { command: "admin", description: "Admin workspace" }
+  { command: "admin", description: "Open the administrator panel" }
 ] });
 await api("setChatMenuButton", { menu_button: { type: "commands" } });
 await api("setWebhook", {
