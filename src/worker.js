@@ -68,8 +68,7 @@ async function setup(request, env) {
     { command: "next", description: "Move to another partner" },
     { command: "stop", description: "End the current chat or search" },
     { command: "cancel", description: "Cancel the current action" },
-    { command: "myid", description: "Show your Telegram numeric ID" },
-    { command: "admin", description: "Open the administrator panel" }
+    { command: "myid", description: "Show your Telegram numeric ID" }
   ] });
   const info = await api("getWebhookInfo");
   return page([`Connected. Bot: @${me.result.username}`, `Webhook: ${info.result?.url || "-"}`,
