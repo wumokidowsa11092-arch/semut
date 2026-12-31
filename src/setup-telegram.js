@@ -28,8 +28,7 @@ await api("setMyCommands", { commands: [
   { command: "next", description: "Move to another partner" },
   { command: "stop", description: "End the current chat or search" },
   { command: "cancel", description: "Cancel the current action" },
-  { command: "myid", description: "Show your Telegram numeric ID" },
-  { command: "admin", description: "Open the administrator panel" }
+  { command: "myid", description: "Show your Telegram numeric ID" }
 ] });
 await api("setChatMenuButton", { menu_button: { type: "commands" } });
 await api("setWebhook", {
